@@ -315,6 +315,11 @@ pub fn open(parent: &impl IsA<gtk4::Widget>, target: Target, uninstall: Option<R
         body.append(&reset);
     }
 
+    // Apps that are not fenced in can be put in a sandbox ("Restricted mode").
+    if target.flatpak_id().is_none() && !target.desktop_id.is_empty() {
+        body.append(&super::app_sandbox::build(&target, &dialog));
+    }
+
     // Remove.
     if let Some(uninstall) = uninstall.clone() {
         let rm = gtk4::Button::with_label("Uninstall…");

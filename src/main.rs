@@ -69,6 +69,18 @@ fn main() -> glib::ExitCode {
     if args.iter().any(|a| a == "--touch-setup") {
         std::process::exit(backend::touch_keyboard::touch_setup());
     }
+    // A Restricted-mode app (Settings > Apps): start its command inside its sandbox.
+    if let Some(i) = args.iter().position(|a| a == "--sandbox-run") {
+        let Some(id) = args.get(i + 1) else {
+            eprintln!("usage: zohara-settings --sandbox-run LAUNCHER.desktop -- COMMAND...");
+            std::process::exit(2);
+        };
+        let command: Vec<String> = match args.iter().skip(i + 2).position(|a| a == "--") {
+            Some(j) => args[i + 2 + j + 1..].to_vec(),
+            None => Vec::new(),
+        };
+        std::process::exit(backend::sandbox::run(id, &command));
+    }
     // A web app set to "Ask every time": ask which account is using it, then open it.
     if let Some(i) = args.iter().position(|a| a == "--webapp") {
         match args.get(i + 1) {

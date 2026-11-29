@@ -597,7 +597,9 @@ fn installed_group(page: &gtk4::Box) -> adw::PreferencesGroup {
     g.set_header_suffix(Some(&search));
 
     // Where an app came from, and whether parts of the desktop are shown.
-    let bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+    // Two lines: chips and the switch side by side were wider than the default window, which pushed the whole page
+    // (and its scrollbar) off the right edge.
+    let bar = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
     bar.set_margin_bottom(8);
     let chips_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     let mut chips: Vec<(Chip, gtk4::ToggleButton)> = Vec::new();
@@ -618,16 +620,16 @@ fn installed_group(page: &gtk4::Box) -> adw::PreferencesGroup {
         chips.push((chip, b));
     }
     chips[0].1.set_active(true);
-    let spacer = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-    spacer.set_hexpand(true);
+    let system_line = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+    system_line.set_halign(gtk4::Align::End);
     let sys_label = gtk4::Label::new(Some("Show system components"));
     let sys_switch = gtk4::Switch::new();
     sys_switch.set_valign(gtk4::Align::Center);
     sys_switch.set_tooltip_text(Some("Settings modules and the pieces of Xfce or Cinnamon are hidden by default"));
+    system_line.append(&sys_label);
+    system_line.append(&sys_switch);
     bar.append(&chips_box);
-    bar.append(&spacer);
-    bar.append(&sys_label);
-    bar.append(&sys_switch);
+    bar.append(&system_line);
     g.add(&bar);
 
     let list = gtk4::ListBox::new();
@@ -1265,11 +1267,10 @@ fn startup_group(page: &gtk4::Box) -> adw::PreferencesGroup {
 
 // ── App sources ────────────────────────────────────────────────────────────
 
+/// Is Flathub on (in any of the places it is set up)? `None`: not set up.
 fn flathub_enabled() -> Option<bool> {
-    let out = Command::new("flatpak").args(["remotes", "--columns=name,options"]).output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout).to_string();
-    let line = text.lines().find(|l| l.split_whitespace().next() == Some("flathub"))?;
-    Some(!line.contains("disabled"))
+    let found = crate::backend::flathub::remotes();
+    (!found.is_empty()).then(|| found.iter().any(|r| r.on))
 }
 
 fn sources_group(page: &gtk4::Box) -> adw::PreferencesGroup {
@@ -1295,23 +1296,19 @@ fn sources_group(page: &gtk4::Box) -> adw::PreferencesGroup {
             return;
         }
         let on = r.is_active();
+        // No second change while this one may be waiting at the password prompt.
+        r.set_sensitive(false);
         let (r2, page3, reverting) = (r.clone(), page2.clone(), reverting.clone());
         in_background(
-            move || {
-                let exists = flathub_enabled().is_some();
-                let args: Vec<&str> = match (on, exists) {
-                    (true, false) => vec!["remote-add", "--if-not-exists", "flathub", "https://dl.flathub.org/repo/flathub.flatpakrepo"],
-                    (true, true) => vec!["remote-modify", "--enable", "flathub"],
-                    (false, _) => vec!["remote-modify", "--disable", "flathub"],
-                };
-                Command::new("flatpak").args(&args).status().map(|s| s.success()).unwrap_or(false)
-            },
-            move |ok| {
-                if !ok {
-                    reverting.set(true);
-                    r2.set_active(!on);
-                    reverting.set(false);
-                    message(&page3, "Flathub not changed", "Administrator approval was not given, or there's no internet connection.");
+            // afterwards the switch shows what is really set up, also when only part of a change went through
+            move || (crate::backend::flathub::switch(on), flathub_enabled()),
+            move |(res, now)| {
+                reverting.set(true);
+                r2.set_active(now.unwrap_or(false));
+                reverting.set(false);
+                r2.set_sensitive(true);
+                if let Err(why) = res {
+                    message(&page3, "Flathub not changed", &why);
                 }
             },
         );
@@ -1425,6 +1422,9 @@ pub fn build() -> gtk4::Widget {
             .build(),
     );
 
+    // App sources comes first: the Flathub switch is something people look for.
+    root.append(&sources_group(&root));
+
     let more = adw::PreferencesGroup::new();
     let defaults = nav_row("Default apps", "Choose which apps open links, files and email", "preferences-desktop-default-applications-symbolic");
     {
@@ -1464,8 +1464,6 @@ pub fn build() -> gtk4::Widget {
     let mac = gtk4::Expander::new(Some("Mac and iPhone apps: can this app run here?"));
     mac.set_child(Some(&super::mac_apps::build()));
     root.append(&mac);
-
-    root.append(&sources_group(&root));
 
     scroll.set_child(Some(&root));
     scroll.upcast()

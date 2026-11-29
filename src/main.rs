@@ -1,6 +1,7 @@
 mod pages;
 mod backend;
 mod theme;
+mod scroll_lift;
 mod search;
 mod sysupdate;
 
@@ -269,7 +270,7 @@ static PAGES: &[PageDef] = &[
     PageDef { label: "Default apps",         icon: "preferences-desktop-default-applications-symbolic", hidden: true, parent: Some(5) },
     PageDef { label: "About",                icon: "help-about-symbolic",                          hidden: false, parent: None },
     PageDef { label: "Zohara Link",          icon: "phone-symbolic",                               hidden: false, parent: None },
-    PageDef { label: "Zohara AI",            icon: "starred-symbolic",                             hidden: false, parent: None },
+    PageDef { label: "Zohara Agent",            icon: "starred-symbolic",                             hidden: false, parent: None },
     PageDef { label: "Troubleshoot",         icon: "system-help-symbolic",                         hidden: false, parent: None },
 ];
 
@@ -277,7 +278,7 @@ static PAGES: &[PageDef] = &[
 /// here changes nothing else): Network & internet above Bluetooth & devices, Zohara's own pages near the end, then
 /// About and Troubleshoot.
 fn sidebar_order() -> Vec<usize> {
-    let zohara_group = ["Zohara Update", "Zohara Link", "Zohara AI"];
+    let zohara_group = ["Zohara Update", "Zohara Link", "Zohara Agent"];
     let closing = ["About", "Troubleshoot"];
     let at = |l: &str| PAGES.iter().position(|p| p.label == l);
     let mut order: Vec<usize> = (0..PAGES.len()).filter(|&i| !zohara_group.contains(&PAGES[i].label) && !closing.contains(&PAGES[i].label)).collect();
@@ -298,6 +299,7 @@ fn build_page(index: usize) -> gtk4::Widget {
     backend::diag::set_current_page(label);
     match backend::diag::guard(label, || build_page_inner(index)) {
         Ok(w) => {
+            scroll_lift::attach(&w);
             let moved = pages::adopt_orphan_rows(&w);
             if moved > 0 {
                 log::info!("{label}: {moved} row(s) were outside a list and were moved into one");
@@ -460,7 +462,7 @@ fn build_ui(app: &adw::Application) {
     nav_list.set_css_classes(&["win11-nav-list"]);
     nav_list.set_selection_mode(gtk4::SelectionMode::Single);
 
-    // Home..Privacy is the main settings list. Zohara's own pages (Zohara Update, Zohara Link, Zohara AI) sit together under a
+    // Home..Privacy is the main settings list. Zohara's own pages (Zohara Update, Zohara Link, Zohara Agent) sit together under a
     // "Zohara" heading with a divider, and About and Troubleshoot close the list under another divider.
     nav_list.set_header_func(|row, _before| {
         let label = row.widget_name().parse::<usize>().ok().and_then(|i| PAGES.get(i)).map(|p| p.label).unwrap_or("");
@@ -490,8 +492,8 @@ fn build_ui(app: &adw::Application) {
         if page_def.hidden {
             continue;
         }
-        // Zohara AI is alpha-only for now: only computers on the alpha channel see its page.
-        if page_def.label == "Zohara AI" && !pages::zohara_ai::visible() {
+        // Zohara Agent's page only shows where the app can be had (see `pages::zohara_ai::visible`).
+        if page_def.label == "Zohara Agent" && !pages::zohara_ai::visible() {
             continue;
         }
 
@@ -519,7 +521,7 @@ fn build_ui(app: &adw::Application) {
             "Zohara Update" => "accent-cyan",
             "About" => "accent-blue",
             "Zohara Link" => "accent-green",
-            "Zohara AI" => "accent-purple",
+            "Zohara Agent" => "accent-purple",
             "Troubleshoot" => "accent-orange",
             _ => "accent-blue",
         };
@@ -547,6 +549,7 @@ fn build_ui(app: &adw::Application) {
         .vexpand(true)
         .child(&nav_list)
         .build();
+    scroll_lift::attach(nav_scroll.upcast_ref());
     sidebar_box.append(&nav_scroll);
     root_h_box.append(&sidebar_box);
 

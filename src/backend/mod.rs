@@ -51,3 +51,4 @@ pub mod wifi_diag;
 pub mod worker;
 pub mod zohara_link;
 pub mod zohara_ai;
+pub mod flathub;

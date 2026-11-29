@@ -1,4 +1,4 @@
-//! Zohara AI: install the app, open it, remove it. The AI itself (models, keys, chats, MCP, scheduled tasks) lives in the app.
+//! Zohara Agent: install the app, open it, remove it. The AI itself (models, keys, chats, MCP, scheduled tasks) lives in the app.
 //!
 //! The page shows what it found on the computer when it was opened and after every button; nothing is claimed that was not
 //! just checked (`pacman -Q`, the program file).
@@ -10,9 +10,10 @@ use gtk4::prelude::*;
 use libadwaita as adw;
 use std::rc::Rc;
 
-/// Zohara AI is only offered on the alpha channel (the package exists nowhere else yet).
+/// The page shows where the app can be had: it is installed, the channel's package lists offer it, or this is the alpha
+/// channel. So it appears on beta or stable by itself once the package is published there.
 pub fn visible() -> bool {
-    crate::sysupdate::channel::current() == "alpha"
+    ai::installed() || crate::sysupdate::channel::current() == "alpha" || ai::offered()
 }
 
 struct Ui {
@@ -43,15 +44,15 @@ fn render(ui: &Rc<Ui>, installed: bool, version: Option<String>) {
     ui.details.set_visible(installed);
     ui.action_btn.set_visible(!installed);
     if installed {
-        ui.status_row.set_title("Zohara AI is installed");
+        ui.status_row.set_title("Zohara Agent is installed");
         ui.status_row.set_subtitle("Open it from here, from the application menu, or press Ctrl+Super+C for the quick window.");
         ui.status_icon.set_icon_name(Some("object-select-symbolic"));
         ui.version_row.set_subtitle(version.as_deref().unwrap_or("Unknown"));
     } else {
-        ui.status_row.set_title("Zohara AI is not installed");
+        ui.status_row.set_title("Zohara Agent is not installed");
         ui.status_row.set_subtitle("The AI built into Zohara OS: chat, projects, scheduled tasks, and it can control the computer when you allow it.");
         ui.status_icon.set_icon_name(Some("dialog-information-symbolic"));
-        ui.action_btn.set_label("Install Zohara AI");
+        ui.action_btn.set_label("Install Zohara Agent");
     }
 }
 
@@ -67,15 +68,15 @@ pub fn build() -> gtk4::Widget {
     root.set_margin_top(20);
     root.set_margin_bottom(32);
 
-    root.append(&gtk4::Label::builder().label("Zohara AI").halign(gtk4::Align::Start).css_classes(vec!["win11-page-title".to_string()]).build());
+    root.append(&gtk4::Label::builder().label("Zohara Agent").halign(gtk4::Align::Start).css_classes(vec!["win11-page-title".to_string()]).build());
 
     let status_group = adw::PreferencesGroup::new();
     let status_row = adw::ActionRow::new();
-    status_row.set_title("Looking for Zohara AI…");
+    status_row.set_title("Looking for Zohara Agent…");
     status_row.set_subtitle_lines(0);
     let status_icon = gtk4::Image::from_icon_name("content-loading-symbolic");
     status_row.add_prefix(&status_icon);
-    let action_btn = gtk4::Button::with_label("Install Zohara AI");
+    let action_btn = gtk4::Button::with_label("Install Zohara Agent");
     action_btn.add_css_class("suggested-action");
     action_btn.set_valign(gtk4::Align::Center);
     action_btn.set_visible(false);
@@ -89,7 +90,7 @@ pub fn build() -> gtk4::Widget {
     group.set_title("The app");
 
     let open_row = adw::ActionRow::new();
-    open_row.set_title("Open Zohara AI");
+    open_row.set_title("Open Zohara Agent");
     open_row.set_subtitle("Models, keys, connected apps (MCP), scheduled tasks and the permission mode are set inside the app, under its Settings.");
     open_row.set_subtitle_lines(0);
     open_row.add_prefix(&gtk4::Image::from_icon_name("system-run-symbolic"));
@@ -107,7 +108,7 @@ pub fn build() -> gtk4::Widget {
     group.add(&version_row);
 
     let remove_row = adw::ActionRow::new();
-    remove_row.set_title("Remove Zohara AI");
+    remove_row.set_title("Remove Zohara Agent");
     remove_row.set_subtitle("Removes the program. Your chats, projects and settings stay in your home folder, and come back if you install it again.");
     remove_row.set_subtitle_lines(0);
     remove_row.add_prefix(&gtk4::Image::from_icon_name("user-trash-symbolic"));
@@ -132,7 +133,7 @@ pub fn build() -> gtk4::Widget {
             let b = b.clone();
             in_background(ai::install, move |res| {
                 if let Err(e) = res {
-                    message(&b, "Zohara AI could not be installed", &e);
+                    message(&b, "Zohara Agent could not be installed", &e);
                 }
                 refresh(&ui);
             });
@@ -140,13 +141,13 @@ pub fn build() -> gtk4::Widget {
     }
     open_btn.connect_clicked(|b| {
         if let Err(e) = ai::open() {
-            message(b, "Zohara AI did not start", &e);
+            message(b, "Zohara Agent did not start", &e);
         }
     });
     {
         let ui = ui.clone();
         remove_btn.connect_clicked(move |b| {
-            let d = adw::AlertDialog::new(Some("Remove Zohara AI?"), Some("The program is removed. Your chats, projects and settings stay."));
+            let d = adw::AlertDialog::new(Some("Remove Zohara Agent?"), Some("The program is removed. Your chats, projects and settings stay."));
             d.add_response("cancel", "Cancel");
             d.add_response("remove", "Remove");
             d.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
@@ -162,7 +163,7 @@ pub fn build() -> gtk4::Widget {
                 let anchor = anchor.clone();
                 in_background(ai::remove, move |res| {
                     if let Err(e) = res {
-                        message(&anchor, "Zohara AI could not be removed", &e);
+                        message(&anchor, "Zohara Agent could not be removed", &e);
                     }
                     refresh(&ui);
                 });

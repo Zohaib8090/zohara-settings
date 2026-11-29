@@ -283,20 +283,13 @@ fn install_page(win: &adw::Window, reload: std::rc::Rc<dyn Fn()>) -> adw::Status
         b.set_label("Installing…");
         let (b2, win3, reload) = (b.clone(), win2.clone(), reload.clone());
         in_background(
-            || {
-                Command::new("flatpak")
-                    .args(["install", "-y", "--noninteractive", "flathub", APP_ID])
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false)
-            },
-            move |ok| {
-                if ok {
-                    reload();
-                } else {
+            || crate::backend::flathub::install(APP_ID, false),
+            move |res| match res {
+                Ok(()) => reload(),
+                Err(why) => {
                     b2.set_sensitive(true);
                     b2.set_label("Install Organic Maps");
-                    message(&win3, "Organic Maps not installed", "Check your internet connection and that Flathub is turned on in Apps > App sources.");
+                    message(&win3, "Organic Maps not installed", &why);
                 }
             },
         );

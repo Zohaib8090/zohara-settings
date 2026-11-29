@@ -273,6 +273,23 @@ static PAGES: &[PageDef] = &[
     PageDef { label: "Troubleshoot",         icon: "system-help-symbolic",                         hidden: false, parent: None },
 ];
 
+/// The order the sidebar rows are added in, as `PAGES` indices (rows keep their index as their name, so moving a row
+/// here changes nothing else): Network & internet above Bluetooth & devices, Zohara's own pages near the end, then
+/// About and Troubleshoot.
+fn sidebar_order() -> Vec<usize> {
+    let zohara_group = ["Zohara Update", "Zohara Link", "Zohara AI"];
+    let closing = ["About", "Troubleshoot"];
+    let at = |l: &str| PAGES.iter().position(|p| p.label == l);
+    let mut order: Vec<usize> = (0..PAGES.len()).filter(|&i| !zohara_group.contains(&PAGES[i].label) && !closing.contains(&PAGES[i].label)).collect();
+    let row = |l: &str| order.iter().position(|&i| PAGES[i].label == l);
+    if let (Some(network), Some(bluetooth)) = (row("Network & internet"), row("Bluetooth & devices")) {
+        order.swap(network, bluetooth);
+    }
+    order.extend(zohara_group.iter().filter_map(|l| at(l)));
+    order.extend(closing.iter().filter_map(|l| at(l)));
+    order
+}
+
 /// Build a page, isolating failures: a page that panics while being built
 /// shows an explanation (and is logged with a crash report) instead of
 /// closing Settings.
@@ -466,15 +483,7 @@ fn build_ui(app: &adw::Application) {
         }
     });
 
-    // The order the rows are added in (their names stay the PAGES index, so nothing else changes).
-    let zohara_group = ["Zohara Update", "Zohara Link", "Zohara AI"];
-    let closing = ["About", "Troubleshoot"];
-    let at = |l: &str| PAGES.iter().position(|p| p.label == l);
-    let mut order: Vec<usize> = (0..PAGES.len()).filter(|&i| !zohara_group.contains(&PAGES[i].label) && !closing.contains(&PAGES[i].label)).collect();
-    order.extend(zohara_group.iter().filter_map(|l| at(l)));
-    order.extend(closing.iter().filter_map(|l| at(l)));
-
-    for i in order {
+    for i in sidebar_order() {
         let page_def = &PAGES[i];
         // Not a sidebar row -- still fully routable (see goto()/build_page(),
         // both keyed off PAGES directly), just reached from its parent page.
@@ -803,6 +812,17 @@ mod tests {
         assert!(top("qzxjvk").is_empty());
         // Every word must match: a second unrelated word removes the result.
         assert!(top("wifi qzxjvk").is_empty());
+    }
+
+    #[test]
+    fn the_sidebar_lists_network_above_bluetooth() {
+        let rows: Vec<&str> = sidebar_order().into_iter().filter(|&i| !PAGES[i].hidden).map(|i| PAGES[i].label).collect();
+        assert_eq!(&rows[..4], &["Home", "System", "Network & internet", "Bluetooth & devices"]);
+        assert_eq!(&rows[rows.len() - 2..], &["About", "Troubleshoot"]);
+        // every page still appears exactly once
+        let mut all = sidebar_order();
+        all.sort();
+        assert_eq!(all, (0..PAGES.len()).collect::<Vec<_>>());
     }
 
     #[test]

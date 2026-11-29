@@ -1,5 +1,7 @@
 [Unit]
 Description=Zohara: point the menu entries of Android apps at the launcher
+# Many separate changes in a few seconds (Waydroid writing app by app) are normal; never give up watching because of them.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

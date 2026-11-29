@@ -2,14 +2,23 @@
 # Points the menu entries Waydroid makes for Android apps (~/.local/share/applications/waydroid.<package>.desktop) at
 # zohara-android-launch. Waydroid rewrites those files whenever apps change, so a user path unit runs this each time the folder
 # changes. Only entries whose Exec line is exactly `waydroid app launch <package>` are touched.
+# The path unit does not notice changes made while this is running, so each round waits a moment, rewrites, and goes round
+# again if Waydroid wrote another entry meanwhile.
 set -u
 DIR="${ZOHARA_APPS_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/applications}"
 LAUNCH="${ZOHARA_ANDROID_LAUNCH:-/usr/lib/zohara/zohara-android-launch}"
+SETTLE="${ZOHARA_MENU_SETTLE:-1}"
+PLAIN='^Exec=waydroid app launch [A-Za-z][A-Za-z0-9_.]*$'
 [ -d "$DIR" ] || exit 0
-for f in "$DIR"/waydroid.*.desktop; do
-    [ -f "$f" ] || continue
-    grep -qE '^Exec=waydroid app launch [A-Za-z][A-Za-z0-9_.]*$' "$f" || continue
-    tmp=$(mktemp "$f.XXXXXX") || continue
-    sed -E "s#^Exec=waydroid app launch ([A-Za-z][A-Za-z0-9_.]*)\$#Exec=$LAUNCH \\1#" "$f" > "$tmp" && chmod --reference="$f" "$tmp" && mv -f "$tmp" "$f" || rm -f "$tmp"
+# Bounded, so an entry that cannot be rewritten does not keep this running for ever.
+for _ in $(seq 30); do
+    sleep "$SETTLE"
+    for f in "$DIR"/waydroid.*.desktop; do
+        [ -f "$f" ] || continue
+        grep -qE "$PLAIN" "$f" || continue
+        tmp=$(mktemp "$f.XXXXXX") || continue
+        sed -E "s#^Exec=waydroid app launch ([A-Za-z][A-Za-z0-9_.]*)\$#Exec=$LAUNCH \\1#" "$f" > "$tmp" && chmod --reference="$f" "$tmp" && mv -f "$tmp" "$f" || rm -f "$tmp"
+    done
+    grep -qsE "$PLAIN" "$DIR"/waydroid.*.desktop || break
 done
 exit 0

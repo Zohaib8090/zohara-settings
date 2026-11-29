@@ -1,8 +1,11 @@
 [Unit]
 Description=Zohara: point the menu entries of Android apps at the launcher
+# One pass as soon as watching starts (at sign-in), for entries written while nothing was watching.
+Wants=zohara-android-menu.service
 
 [Path]
-PathExistsGlob=%h/.local/share/applications/waydroid.*.desktop
+# Changes only. A "file exists" condition (PathExistsGlob) stays true after the rewrite, so systemd starts the service again
+# and again until it hits the start limit and stops watching.
 PathChanged=%h/.local/share/applications
 Unit=zohara-android-menu.service
 

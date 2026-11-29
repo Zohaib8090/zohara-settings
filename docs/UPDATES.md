@@ -68,3 +68,15 @@ System updates are the Arch packages of an approved day, read from `archive.arch
 How it works: routes are kept in `/etc/zohara/update-routes.conf` (`dated URL` / `live URL`, https only, at most 4 of each, strictly validated when read). `sudo zohara-settings --apply-routes` (run through pkexec by the page) rewrites `/etc/pacman.d/mirrorlist` for the current pinned day with extra `Server =` lines; pacman tries them in order and skips a server that keeps failing, so the extra lines are the failover. A new approved date keeps the routes. Packages and databases stay signed by Arch, so a route cannot forge a package. Each route has a Test button (fetches the first database of the day). When the archive cannot be reached the update dialog now says so and what to do.
 
 Not tested: on a machine where the archive is really blocked, and the page on screen.
+
+## Plasma (X11) going away (2026-11-29)
+
+Plasma 6.8 has no X11 session, so a later approved day removes `plasma-x11-session` and `kwin-x11`.
+
+**Two approval lists.** `manifest.json` is read by every Settings, including older ones, which would remove X11 without saying anything. Days without `kwin-x11` therefore go only to `manifest-v2.json` (same format and key), which only Settings with this protection reads. Settings falls back to `manifest.json` when the second list does not exist (HTTP 404 only; any other error stops the check). Publish a new Settings to a channel **before** approving a day in `manifest-v2.json`.
+
+**What a person sees** (`sysupdate/x11_gate.rs`): "going away" while X11 is installed or in use; a warning and a question before an update that removes it; and while Plasma (X11) is in use the update buttons are off, with steps and a Sign out button. Plasma (Wayland), Cinnamon and Xfce are fine; Settings can add Cinnamon or Xfce.
+
+**The administrator script** (`updates::PINNED_ROOT_SCRIPT`) checks again on its own: it creates the package-list folder a fresh install lacks, keeps a spare copy of Plasma (X11) when one can be had (a missing copy never stops the update; Plasma (X11) is then fetched again if it has to come back), pins the day, stops if Plasma (X11) is in use (exit 3) or the person was not asked (exit 4), downloads everything before removing anything, and puts the previous day and Plasma (X11) back if nothing was upgraded. `zohara-settings --leave-plasma-x11` moves the sign-in screen's saved session to Plasma (Wayland).
+
+**Verified in the VM** with a throwaway key: the notice, the block, the script run while in X11, the question, and a full 2026/10/13 to 2026/11/28 update. Failed downloads, failed upgrades, a fresh install without package lists and a missing spare copy were tested with real pacman against small local repositories in a container, not on an installed Zohara system. Not tested on real hardware.

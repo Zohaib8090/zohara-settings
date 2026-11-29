@@ -150,6 +150,19 @@ fn main() -> glib::ExitCode {
             }
         }
     }
+    // Root helper: after an update removed Plasma (X11), sign-in settings that pointed at it move to Plasma (Wayland).
+    if args.iter().any(|a| a == "--leave-plasma-x11") {
+        match sysupdate::x11_gate::root_leave() {
+            Ok(n) => {
+                println!("Sign-in settings moved to Plasma (Wayland): {n}");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+    }
     // Root helper: rewrite the package mirrorlist with the extra download routes (see sysupdate::manifest::Routes).
     if args.iter().any(|a| a == "--apply-routes") {
         match sysupdate::manifest::root_apply_routes() {

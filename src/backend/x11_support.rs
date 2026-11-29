@@ -139,7 +139,7 @@ pub fn is_running(d: Desktop, current: &str) -> bool {
     match d {
         Desktop::Cinnamon => c.contains("cinnamon"),
         Desktop::Xfce => c.contains("xfce"),
-        Desktop::PlasmaX11 => false, // Plasma's X11 session shares the name KDE with the Wayland one; its removal is harmless while running
+        Desktop::PlasmaX11 => false, // shares the name KDE with the Wayland one: `remove` looks for its processes instead
     }
 }
 
@@ -153,6 +153,9 @@ pub fn explain_remove_exit(code: Option<i32>) -> Option<String> {
 
 /// Removes `d`; `None` when it worked, otherwise what to tell the person. Slow: call off the UI thread.
 pub fn remove(d: Desktop) -> Option<String> {
+    if d == Desktop::PlasmaX11 && crate::sysupdate::x11_gate::in_use_under(std::path::Path::new("/proc")) {
+        return Some("Someone is signed in to Plasma (X11) right now. Sign out and sign in to Plasma (Wayland) first, then remove it.".into());
+    }
     if is_running(d, &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()) {
         return Some(format!("You are signed in to {} right now. Sign out and sign in to Plasma first, then remove it.", d.name()));
     }

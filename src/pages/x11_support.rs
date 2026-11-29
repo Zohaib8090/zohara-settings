@@ -24,7 +24,9 @@ fn describe(s: &Status) -> (String, String) {
     }
 }
 
-pub fn build() -> adw::PreferencesGroup {
+/// `only_add`: shown on the Update page, where the one useful thing is adding Cinnamon or Xfce (adding Plasma's own X11 session
+/// or removing a desktop there would work against the update it is explaining).
+pub fn build(only_add: bool) -> adw::PreferencesGroup {
     let g = adw::PreferencesGroup::new();
     g.set_title("X11 support");
     g.set_description(Some("Some older programs and remote-desktop tools need a full X11 desktop, not just X11 programs."));
@@ -63,9 +65,9 @@ pub fn build() -> adw::PreferencesGroup {
                 row.set_title(&title);
                 row.set_subtitle(&body);
                 // Plasma's own session is the first choice while it exists and is not there yet
-                plasma_btn.set_visible(s.plasma_x11_possible() && !s.has(Desktop::PlasmaX11));
+                plasma_btn.set_visible(!only_add && s.plasma_x11_possible() && !s.has(Desktop::PlasmaX11));
                 other_btn.set_visible(!(s.has(Desktop::Cinnamon) && s.has(Desktop::Xfce)));
-                remove_btn.set_visible(!s.ready().is_empty());
+                remove_btn.set_visible(!only_add && !s.ready().is_empty());
             });
         })
     };

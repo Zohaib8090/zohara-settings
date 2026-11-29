@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use super::channel;
 use super::updates::{self, SnapStatus, Snapshot, Transaction, UpdateSet};
+use super::x11_gate::Gate;
 
 /// Set by a restore, which always needs a restart (unlike an update).
 static FORCE_RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -26,6 +27,10 @@ struct Page {
     recheck: gtk4::Button,
     groups: gtk4::Box,
     history: gtk4::Box,
+    /// Plasma (X11) is going away: what to do about it. Hidden when there is nothing to say.
+    x11: gtk4::Box,
+    /// The gate the card shows, and whether another account holds the session.
+    x11_shown: Cell<(Gate, bool)>,
     set: RefCell<UpdateSet>,
     sel_zohara: RefCell<HashSet<String>>,
     sel_system: Cell<bool>,
@@ -142,6 +147,10 @@ pub fn build_content(scroll_to_end: impl Fn() + 'static) -> gtk4::Widget {
     chan_group.add(&routes_row);
     inner.append(&chan_group);
 
+    let x11 = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
+    x11.set_visible(false);
+    inner.append(&x11);
+
     let groups = gtk4::Box::new(gtk4::Orientation::Vertical, 16);
     inner.append(&groups);
     let history = gtk4::Box::new(gtk4::Orientation::Vertical, 16);
@@ -158,6 +167,8 @@ pub fn build_content(scroll_to_end: impl Fn() + 'static) -> gtk4::Widget {
         recheck: recheck.clone(),
         groups,
         history,
+        x11,
+        x11_shown: Cell::new((Gate::Clear, false)),
         set: RefCell::new(UpdateSet::default()),
         sel_zohara: RefCell::new(HashSet::new()),
         sel_system: Cell::new(false),
@@ -301,10 +312,12 @@ fn update_summary(page: &Rc<Page>) {
     let set = page.set.borrow();
     let n_sel = page.sel_zohara.borrow().len() + if page.sel_system.get() { set.system.len() } else { 0 };
     let total = set.total();
+    // While Plasma (X11) is in use nothing can be installed: Zohara's own apps wait for the system update anyway.
+    let free = !page.busy.get() && !set.plasma_x11.blocks_update();
     page.update_all.set_label(&format!("Update all ({total})"));
-    page.update_all.set_sensitive(total > 0 && !page.busy.get());
+    page.update_all.set_sensitive(total > 0 && free);
     page.update_sel.set_label(&format!("Update selected ({n_sel})"));
-    page.update_sel.set_sensitive(n_sel > 0 && n_sel < total && !page.busy.get());
+    page.update_sel.set_sensitive(n_sel > 0 && n_sel < total && free);
 }
 
 fn render(page: &Rc<Page>) {
@@ -326,6 +339,7 @@ fn render(page: &Rc<Page>) {
         page.status_sub.set_text(&set.errors.join("\n"));
     }
     update_summary(page);
+    render_x11(page, set.plasma_x11);
 
     let check_row = |title: &str, sub: &str, active: bool, on_toggle: Box<dyn Fn(bool)>| {
         let row = adw::ActionRow::new();
@@ -389,6 +403,41 @@ fn render(page: &Rc<Page>) {
     }
 
     render_recommended(page, &set, &check_row);
+}
+
+/// The card about Plasma (X11). It is rebuilt only when what it says changes, so the "Add an X11 desktop" progress in it
+/// survives a "Check again".
+fn render_x11(page: &Rc<Page>, gate: Gate) {
+    let other = gate == Gate::Blocked && crate::sysupdate::x11_gate::held_by_another_account();
+    if page.x11_shown.get() == (gate, other) {
+        return;
+    }
+    page.x11_shown.set((gate, other));
+    while let Some(c) = page.x11.first_child() {
+        page.x11.remove(&c);
+    }
+    page.x11.set_visible(gate != Gate::Clear);
+    if gate == Gate::Clear {
+        return;
+    }
+    let g = adw::PreferencesGroup::new();
+    g.set_title(gate.title());
+    g.set_description(Some(if other { crate::sysupdate::x11_gate::OTHER_ACCOUNT } else { gate.explanation() }));
+    if gate == Gate::Blocked && !other {
+        let out = gtk4::Button::with_label("Sign out…");
+        out.add_css_class("pill");
+        out.set_halign(gtk4::Align::Start);
+        // Plasma's own question, so open work is not lost without asking
+        out.connect_clicked(|b| {
+            let asked = Command::new("qdbus6").args(["org.kde.LogoutPrompt", "/LogoutPrompt", "promptLogout"]).status().map(|s| s.success()).unwrap_or(false);
+            if !asked {
+                message(b.upcast_ref(), "Sign out from the menu", "Open the application menu and choose Log Out.");
+            }
+        });
+        g.add(&out);
+    }
+    page.x11.append(&g);
+    page.x11.append(&crate::pages::x11_support::build(true));
 }
 
 /// "New for your computer": programs Zohara recommends that this computer doesn't have. All ticked; whatever is left
@@ -591,7 +640,34 @@ fn install(page: &Rc<Page>, from: &gtk4::Widget, system: bool, zohara: Vec<Strin
     if page.busy.get() {
         return;
     }
-    run_job(page, from, "Updating", move |tx| updates::apply(system, pending, &zohara, tx));
+    let gate = page.set.borrow().plasma_x11;
+    if gate.blocks_update() {
+        message(from, gate.title(), gate.explanation());
+        return;
+    }
+    let go = {
+        let (page, from) = (page.clone(), from.clone());
+        move |x11_agreed: bool| run_job(&page, &from, "Updating", move |tx| updates::apply(system, pending, &zohara, x11_agreed, tx))
+    };
+    if !(system && gate == Gate::Warn) {
+        go(false);
+        return;
+    }
+    let d = adw::AlertDialog::new(Some(gate.title()), Some(gate.explanation()));
+    d.set_body_use_markup(false);
+    d.add_responses(&[("cancel", "Cancel"), ("update", "Update and remove Plasma (X11)")]);
+    d.set_response_appearance("update", adw::ResponseAppearance::Destructive);
+    d.set_default_response(Some("cancel"));
+    d.set_close_response("cancel");
+    let go = RefCell::new(Some(go));
+    d.connect_response(None, move |_, r| {
+        if r == "update" {
+            if let Some(go) = go.borrow_mut().take() {
+                go(true);
+            }
+        }
+    });
+    d.present(Some(from));
 }
 
 // ── Going back ─────────────────────────────────────────────────────────────

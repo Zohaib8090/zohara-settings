@@ -17,6 +17,9 @@ arch=('x86_64')
 url="https://github.com/Zohaib8090/zohara-settings"
 license=('GPL-3.0-or-later')
 depends=(
+  # the Wi-Fi channel and power rules each country allows (was missing from installs)
+  'wireless-regdb'
+
   'gtk4'
   'libadwaita'
   'glib2'

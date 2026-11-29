@@ -21,6 +21,11 @@ use std::process::Command;
 
 pub const MANIFEST_URL: &str = "https://raw.githubusercontent.com/Zohaib8090/zohara-pipeline/main/manifest.json";
 pub const SIGNATURE_URL: &str = "https://raw.githubusercontent.com/Zohaib8090/zohara-pipeline/main/manifest.json.minisig";
+/// The second list: days that need a Settings which knows how to move people there safely (the first one is Plasma 6.8, which
+/// removes the X11 session). Settings older than this one only reads the first list, so it stays on the old day, keeps getting
+/// Zohara's own updates, and moves on once it has updated itself. While the second list does not exist, the first one is used.
+pub const MANIFEST_V2_URL: &str = "https://raw.githubusercontent.com/Zohaib8090/zohara-pipeline/main/manifest-v2.json";
+pub const SIGNATURE_V2_URL: &str = "https://raw.githubusercontent.com/Zohaib8090/zohara-pipeline/main/manifest-v2.json.minisig";
 /// The public key that checks the approval list. It is part of this program (built in from `data/manifest.pub`), so it
 /// can never be missing, and Settings and the Store do not have to agree on a shared file.
 pub const PUBLIC_KEY: &str = include_str!("../../data/manifest.pub");
@@ -274,23 +279,47 @@ pub fn decide(current: Option<&str>, m: &Manifest, this_version: &str) -> Result
 
 // ── Getting the manifest ───────────────────────────────────────────────────
 
-/// Downloads the manifest and its signature and verifies them against the key
-/// in the OS. Slow (network): call off the UI thread.
+/// Why a file could not be downloaded.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FetchError {
+    /// The server answered that there is no such file.
+    Missing,
+    Failed(String),
+}
+
+/// Downloads the approval list and its signature and verifies them against the key in the OS: the second list when it is
+/// published, otherwise the first. Slow (network): call off the UI thread.
 pub fn fetch_verified() -> Result<Signed, String> {
-    let key = PUBLIC_KEY;
-    let get = |url: &str| -> Result<Vec<u8>, String> {
+    let get = |url: &str| -> Result<Vec<u8>, FetchError> {
         let o = Command::new("curl")
-            .args(["--fail", "--silent", "--location", "--max-time", "20", "--proto", "=https", url])
+            .args(["--fail", "--silent", "--location", "--max-time", "20", "--proto", "=https", "--write-out", "%{stderr}%{http_code}", url])
             .output()
-            .map_err(|_| "Couldn't reach the update list (curl is missing)".to_string())?;
-        if o.status.success() {
-            Ok(o.stdout)
-        } else {
-            Err("Couldn't reach the update list. Are you online?".into())
+            .map_err(|_| FetchError::Failed("Couldn't reach the update list (curl is missing)".to_string()))?;
+        match o.status.code() {
+            Some(0) => Ok(o.stdout),
+            // curl's code for an HTTP error answer (--fail). Only "not found" means there is no such file: a busy or
+            // broken server (429, 500) must not be read as "no second list".
+            Some(22) if String::from_utf8_lossy(&o.stderr).trim() == "404" => Err(FetchError::Missing),
+            _ => Err(FetchError::Failed("Couldn't reach the update list. Are you online?".into())),
         }
     };
-    let body = get(MANIFEST_URL)?;
-    let sig = String::from_utf8_lossy(&get(SIGNATURE_URL)?).into_owned();
+    fetch_with(get, PUBLIC_KEY)
+}
+
+/// `fetch_verified` with the downloading passed in, so the choice between the lists can be tested.
+pub fn fetch_with(get: impl Fn(&str) -> Result<Vec<u8>, FetchError>, key: &str) -> Result<Signed, String> {
+    let said = |e: FetchError| match e {
+        FetchError::Missing => "Couldn't reach the update list. Are you online?".to_string(),
+        FetchError::Failed(why) => why,
+    };
+    // Only "there is no second list" falls back. A second list that fails to download or to verify is an error, so that
+    // nobody can quietly hold a computer back on the first one by damaging it.
+    let (body, sig_url) = match get(MANIFEST_V2_URL) {
+        Ok(body) => (body, SIGNATURE_V2_URL),
+        Err(FetchError::Missing) => (get(MANIFEST_URL).map_err(said)?, SIGNATURE_URL),
+        Err(e) => return Err(said(e)),
+    };
+    let sig = String::from_utf8_lossy(&get(sig_url).map_err(said)?).into_owned();
     let manifest = verify(&body, &sig, key)?;
     Ok(Signed { body, sig, manifest })
 }
@@ -344,6 +373,46 @@ mod tests {
     const TEST_PUB: &str = include_str!("../../tests/test.pub");
     const GOOD_MANIFEST: &[u8] = include_bytes!("../../tests/manifest.json");
     const GOOD_SIG: &str = include_str!("../../tests/manifest.json.minisig");
+
+    fn lists(v2: Result<&'static [u8], FetchError>) -> (Result<Signed, String>, Vec<String>) {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let r = fetch_with(
+            |url| {
+                asked.borrow_mut().push(url.to_string());
+                match url {
+                    MANIFEST_V2_URL => v2.clone().map(<[u8]>::to_vec),
+                    MANIFEST_URL => Ok(GOOD_MANIFEST.to_vec()),
+                    _ => Ok(GOOD_SIG.as_bytes().to_vec()),
+                }
+            },
+            TEST_PUB,
+        );
+        (r, asked.into_inner())
+    }
+
+    #[test]
+    fn without_a_second_list_the_first_one_is_used() {
+        let (r, asked) = lists(Err(FetchError::Missing));
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(asked, [MANIFEST_V2_URL, MANIFEST_URL, SIGNATURE_URL]);
+    }
+
+    #[test]
+    fn the_second_list_wins_and_has_its_own_signature() {
+        let (r, asked) = lists(Ok(GOOD_MANIFEST));
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(asked, [MANIFEST_V2_URL, SIGNATURE_V2_URL]);
+    }
+
+    #[test]
+    fn a_damaged_or_unreachable_second_list_does_not_fall_back() {
+        let (r, asked) = lists(Ok(b"{}"));
+        assert!(r.is_err());
+        assert!(!asked.iter().any(|u| u == MANIFEST_URL));
+        let (r, asked) = lists(Err(FetchError::Failed("offline".into())));
+        assert_eq!(r.unwrap_err(), "offline");
+        assert_eq!(asked.len(), 1);
+    }
 
     #[test]
     fn routes_are_read_strictly_and_written_back() {

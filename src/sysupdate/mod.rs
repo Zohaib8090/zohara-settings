@@ -8,3 +8,4 @@ pub mod recommended;
 pub mod routes_ui;
 pub mod ui;
 pub mod updates;
+pub mod x11_gate;

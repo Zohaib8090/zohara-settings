@@ -6,8 +6,8 @@ runs `zohara-settings --use-desktop plasma|zohara` through the administrator pro
 sign-in screen's remembered session (`/var/lib/sddm/state.conf`, section `[Last]`). It refuses when the chosen session is
 not installed, writes through a new file beside the old one, and never follows links.
 
-The sign-in screen's memory cannot be read without the administrator, so the page shows automatic sign-in's choice, else
-the last choice made here (`~/.config/zohara/next-desktop`), else the desktop in use.
+The sign-in screen's memory cannot be read without the administrator, so the page shows automatic sign-in's choice (only
+when a user is named for it), else the desktop in use, and applies on a button press, also when nothing seems to change.
 
 Turning on automatic sign-in (Accounts) now names the desktop in use, not always Plasma.
 

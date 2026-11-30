@@ -5,24 +5,6 @@ use crate::backend::worker::in_background;
 use adw::prelude::*;
 use libadwaita as adw;
 
-/// The choice made on this page, so that it can be shown again (the sign-in screen's own memory is not readable).
-fn memory() -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config/zohara/next-desktop"))
-}
-
-fn remembered() -> Option<Desktop> {
-    std::fs::read_to_string(memory()?).ok().and_then(|t| Desktop::from_entry(&t))
-}
-
-fn remember(d: Desktop) {
-    if let Some(path) = memory() {
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(path, d.id());
-    }
-}
-
 fn use_desktop(d: Desktop) -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let out = std::process::Command::new("pkexec").arg(me).args(["--use-desktop", d.id()]).output().map_err(|e| e.to_string())?;
@@ -42,19 +24,47 @@ pub fn open(parent_row: &adw::ActionRow) {
 
     let now = adw::ActionRow::new();
     now.set_title("In use now");
-    now.set_subtitle(session::running().title());
+    now.set_subtitle(session::known().map(Desktop::title).unwrap_or("Another desktop"));
     group.add(&now);
 
     let row = adw::ComboRow::new();
     row.set_title("Desktop");
     let names = Desktop::ALL.map(Desktop::title);
     row.set_model(Some(&gtk4::StringList::new(&names)));
-    let current = session::chosen(remembered());
-    let index = |d: Desktop| Desktop::ALL.iter().position(|x| *x == d).unwrap_or(0) as u32;
-    row.set_selected(index(current));
-    row.set_subtitle("Choosing asks for the administrator password");
+    let first = session::shown_first();
+    row.set_selected(Desktop::ALL.iter().position(|x| *x == first).unwrap_or(0) as u32);
     group.add(&row);
+
+    // a button, and not applied on choosing: what the sign-in screen has in mind cannot be read, so applying what is
+    // already shown must be possible
+    let apply = adw::ActionRow::new();
+    apply.set_title("Use at the next sign-in");
+    apply.set_subtitle("Asks for the administrator password");
+    let button = gtk4::Button::with_label("Apply");
+    button.set_valign(gtk4::Align::Center);
+    apply.add_suffix(&button);
+    group.add(&apply);
     content.append(&group);
+
+    {
+        let (row, apply) = (row.clone(), apply.clone());
+        button.connect_clicked(move |button| {
+            let Some(&wanted) = Desktop::ALL.get(row.selected() as usize) else { return };
+            button.set_sensitive(false);
+            apply.set_subtitle("Applying…");
+            let (apply, button) = (apply.clone(), button.clone());
+            in_background(
+                move || use_desktop(wanted),
+                move |result| {
+                    match result {
+                        Ok(()) => apply.set_subtitle(&format!("Saved: {}. Sign out or restart to switch", wanted.title())),
+                        Err(e) => apply.set_subtitle(&format!("Not changed. {e}")),
+                    }
+                    button.set_sensitive(true);
+                },
+            );
+        });
+    }
 
     let about = adw::PreferencesGroup::new();
     about.set_title("About Zohara (experimental)");
@@ -70,33 +80,5 @@ pub fn open(parent_row: &adw::ActionRow) {
     about.add(&back);
     content.append(&about);
 
-    let shown = std::rc::Rc::new(std::cell::Cell::new(current));
-    row.connect_selected_notify(move |r| {
-        let Some(&wanted) = Desktop::ALL.get(r.selected() as usize) else { return };
-        if wanted == shown.get() {
-            return;
-        }
-        r.set_sensitive(false);
-        r.set_subtitle("Applying…");
-        let (r, shown) = (r.clone(), shown.clone());
-        in_background(
-            move || use_desktop(wanted),
-            move |result| {
-                match result {
-                    Ok(()) => {
-                        remember(wanted);
-                        shown.set(wanted);
-                        r.set_subtitle("Saved. Sign out or restart to switch");
-                    }
-                    Err(e) => {
-                        r.set_subtitle(&format!("Not changed. {e}"));
-                        r.set_selected(Desktop::ALL.iter().position(|x| *x == shown.get()).unwrap_or(0) as u32);
-                    }
-                }
-                r.set_sensitive(true);
-            },
-        );
-    });
-
-    super::personalization::open_settings_window_sized(parent_row, "Desktop", &content, 560, 520);
+    super::personalization::open_settings_window_sized(parent_row, "Desktop", &content, 560, 580);
 }

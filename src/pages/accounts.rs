@@ -312,10 +312,17 @@ fn signin_group(me: &User, page: &gtk4::Box) -> adw::PreferencesGroup {
         in_background(
             move || {
                 if on {
-                    // the desktop in use now, which is what the person expects to sign in to
+                    // the desktop in use now, which is what the person expects to sign in to. Other settings files can
+                    // name a session too and win over this one, so in Plasma or Zohara they are pointed the same way
+                    let desktop = crate::backend::desktop_session::known();
+                    let me = std::env::current_exe().ok().filter(|_| desktop.is_some());
+                    let me = me.map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
                     pkexec_sh(
-                        &format!("mkdir -p /etc/sddm.conf.d && printf '[Autologin]\\nUser=%s\\nSession=%s\\n' \"$1\" \"$2\" > {AUTOLOGIN_CONF}"),
-                        &[&name, crate::backend::desktop_session::running().id()],
+                        &format!(
+                            "mkdir -p /etc/sddm.conf.d && printf '[Autologin]\\nUser=%s\\nSession=%s\\n' \"$1\" \"$2\" > {AUTOLOGIN_CONF} \
+                             && {{ [ -z \"$3\" ] || \"$3\" --use-desktop \"$2\" >/dev/null; }}"
+                        ),
+                        &[&name, desktop.unwrap_or(crate::backend::desktop_session::Desktop::Plasma).id(), &me],
                         None,
                     )
                 } else {

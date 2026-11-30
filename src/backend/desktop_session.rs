@@ -52,19 +52,21 @@ pub fn offered() -> bool {
     entry(Path::new(ENTRIES), Desktop::Zohara).is_file()
 }
 
-/// The desktop this sign-in is running.
-pub fn running_from(session_desktop: Option<&str>) -> Desktop {
-    session_desktop.and_then(Desktop::from_entry).filter(|d| *d == Desktop::Zohara).unwrap_or(Desktop::Plasma)
+/// The desktop in use, from `XDG_CURRENT_DESKTOP`; `None` for one that is neither (Cinnamon, Xfce).
+pub fn known_from(current_desktop: &str) -> Option<Desktop> {
+    // the Zohara start script sets it, also when started by hand
+    let names: Vec<String> = current_desktop.split(':').map(str::to_ascii_lowercase).collect();
+    if names.iter().any(|n| n == "zohara") {
+        Some(Desktop::Zohara)
+    } else if names.iter().any(|n| n == "kde") {
+        Some(Desktop::Plasma)
+    } else {
+        None
+    }
 }
 
-pub fn running() -> Desktop {
-    // XDG_CURRENT_DESKTOP is set by the Zohara start script, also when it was started by hand
-    let current = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    if current.split(':').any(|c| c.eq_ignore_ascii_case("zohara")) {
-        Desktop::Zohara
-    } else {
-        running_from(std::env::var("XDG_SESSION_DESKTOP").ok().as_deref())
-    }
+pub fn known() -> Option<Desktop> {
+    known_from(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default())
 }
 
 /// `Session=` lines in `section` changed to `value`; `None` when nothing had to change.
@@ -92,21 +94,24 @@ pub fn set_session(text: &str, section: &str, value: &str) -> Option<String> {
 }
 
 /// The session automatic sign-in uses, from the settings files in the order SDDM reads them (the last one wins).
+/// `None` when no file names a user to sign in: then there is no automatic sign-in.
 pub fn autologin_session<'a>(texts: impl IntoIterator<Item = &'a str>) -> Option<Desktop> {
-    let mut found = None;
+    let (mut user, mut session) = (false, None);
     for text in texts {
         let mut inside = false;
         for line in text.lines().map(str::trim) {
             if line.starts_with('[') {
                 inside = line == "[Autologin]";
             } else if let Some((key, value)) = line.split_once('=') {
-                if inside && key.trim() == "Session" && !value.trim().is_empty() {
-                    found = Some(Desktop::from_entry(value));
+                match (inside, key.trim()) {
+                    (true, "User") => user = !value.trim().is_empty(),
+                    (true, "Session") if !value.trim().is_empty() => session = Some(Desktop::from_entry(value)),
+                    _ => {}
                 }
             }
         }
     }
-    found.flatten()
+    session.filter(|_| user).flatten()
 }
 
 /// The settings files of SDDM that the administrator owns, in the order they are read.
@@ -119,11 +124,11 @@ fn settings_files(etc: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// What to show as chosen: automatic sign-in's session when there is one, else the choice made here before, else the
-/// desktop in use (the sign-in screen's own memory cannot be read without the administrator).
-pub fn chosen(remembered: Option<Desktop>) -> Desktop {
+/// What to show at first: automatic sign-in's session when there is one, else the desktop in use. The sign-in screen's
+/// own memory cannot be read without the administrator, so the page always lets the choice be applied.
+pub fn shown_first() -> Desktop {
     let texts: Vec<String> = settings_files(Path::new("/etc")).iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
-    autologin_session(texts.iter().map(String::as_str)).or(remembered).unwrap_or_else(running)
+    autologin_session(texts.iter().map(String::as_str)).or_else(known).unwrap_or(Desktop::Plasma)
 }
 
 /// Points automatic sign-in and the sign-in screen at `to`, for the settings under `etc` and the sign-in screen's memory
@@ -183,19 +188,23 @@ mod tests {
 
     #[test]
     fn the_last_file_wins() {
-        let a = "[Autologin]\nSession=plasma\n";
+        let a = "[Autologin]\nUser=a\nSession=plasma\n";
         let b = "[Autologin]\nSession=zohara\n";
         assert_eq!(autologin_session([a, b]), Some(Desktop::Zohara));
         assert_eq!(autologin_session([b, a]), Some(Desktop::Plasma));
         assert_eq!(autologin_session([a, "[Autologin]\nSession=cinnamon\n"]), None);
-        assert_eq!(autologin_session(["[General]\nSession=zohara\n"]), None);
+        assert_eq!(autologin_session(["[General]\nUser=a\nSession=zohara\n"]), None);
+        // no user: nobody is signed in automatically, whatever the session line says
+        assert_eq!(autologin_session([b]), None);
+        assert_eq!(autologin_session([a, "[Autologin]\nUser=\n"]), None);
     }
 
     #[test]
     fn the_running_desktop() {
-        assert_eq!(running_from(Some("zohara")), Desktop::Zohara);
-        assert_eq!(running_from(Some("KDE")), Desktop::Plasma);
-        assert_eq!(running_from(None), Desktop::Plasma);
+        assert_eq!(known_from("Zohara"), Some(Desktop::Zohara));
+        assert_eq!(known_from("KDE"), Some(Desktop::Plasma));
+        assert_eq!(known_from("X-Cinnamon"), None);
+        assert_eq!(known_from(""), None);
     }
 
     #[test]

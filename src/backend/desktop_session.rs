@@ -1,0 +1,241 @@
+//! Which desktop the next sign-in starts: Plasma, or Zohara's own (experimental) session when its package is installed.
+//!
+//! The choice lives in the sign-in program's settings (SDDM), which only the administrator may change: automatic sign-in
+//! (`[Autologin] Session=`) and the sign-in screen's remembered choice (`/var/lib/sddm/state.conf`). The change is made
+//! by `zohara-settings --use-desktop NAME`, run through the administrator prompt.
+
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Desktop {
+    Plasma,
+    Zohara,
+}
+
+impl Desktop {
+    pub const ALL: [Desktop; 2] = [Desktop::Plasma, Desktop::Zohara];
+
+    /// The name of its sign-in entry.
+    pub fn id(self) -> &'static str {
+        match self {
+            Desktop::Plasma => "plasma",
+            Desktop::Zohara => "zohara",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Desktop::Plasma => "Plasma",
+            Desktop::Zohara => "Zohara (experimental)",
+        }
+    }
+
+    /// From a `Session=` value: a name or a path, with or without `.desktop`.
+    pub fn from_entry(value: &str) -> Option<Self> {
+        let file = value.trim().rsplit('/').next().unwrap_or("");
+        match file.strip_suffix(".desktop").unwrap_or(file) {
+            "plasma" => Some(Desktop::Plasma),
+            "zohara" => Some(Desktop::Zohara),
+            _ => None,
+        }
+    }
+}
+
+pub const ENTRIES: &str = "/usr/share/wayland-sessions";
+
+fn entry(entries: &Path, d: Desktop) -> PathBuf {
+    entries.join(format!("{}.desktop", d.id()))
+}
+
+/// Whether there is anything to choose: the Zohara session is installed.
+pub fn offered() -> bool {
+    entry(Path::new(ENTRIES), Desktop::Zohara).is_file()
+}
+
+/// The desktop this sign-in is running.
+pub fn running_from(session_desktop: Option<&str>) -> Desktop {
+    session_desktop.and_then(Desktop::from_entry).filter(|d| *d == Desktop::Zohara).unwrap_or(Desktop::Plasma)
+}
+
+pub fn running() -> Desktop {
+    // XDG_CURRENT_DESKTOP is set by the Zohara start script, also when it was started by hand
+    let current = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    if current.split(':').any(|c| c.eq_ignore_ascii_case("zohara")) {
+        Desktop::Zohara
+    } else {
+        running_from(std::env::var("XDG_SESSION_DESKTOP").ok().as_deref())
+    }
+}
+
+/// `Session=` lines in `section` changed to `value`; `None` when nothing had to change.
+pub fn set_session(text: &str, section: &str, value: &str) -> Option<String> {
+    let mut inside = false;
+    let mut changed = false;
+    let out: Vec<String> = text
+        .split('\n')
+        .map(|line| {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') {
+                inside = trimmed == format!("[{section}]");
+            }
+            match line.split_once('=') {
+                // an empty value means "no automatic sign-in session set" and is left alone
+                Some((key, old)) if inside && key.trim() == "Session" && !old.trim().is_empty() && old.trim() != value => {
+                    changed = true;
+                    format!("Session={value}")
+                }
+                _ => line.to_string(),
+            }
+        })
+        .collect();
+    changed.then(|| out.join("\n"))
+}
+
+/// The session automatic sign-in uses, from the settings files in the order SDDM reads them (the last one wins).
+pub fn autologin_session<'a>(texts: impl IntoIterator<Item = &'a str>) -> Option<Desktop> {
+    let mut found = None;
+    for text in texts {
+        let mut inside = false;
+        for line in text.lines().map(str::trim) {
+            if line.starts_with('[') {
+                inside = line == "[Autologin]";
+            } else if let Some((key, value)) = line.split_once('=') {
+                if inside && key.trim() == "Session" && !value.trim().is_empty() {
+                    found = Some(Desktop::from_entry(value));
+                }
+            }
+        }
+    }
+    found.flatten()
+}
+
+/// The settings files of SDDM that the administrator owns, in the order they are read.
+fn settings_files(etc: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(etc.join("sddm.conf.d"))
+        .map(|dir| dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "conf")).collect())
+        .unwrap_or_default();
+    files.sort();
+    files.push(etc.join("sddm.conf"));
+    files
+}
+
+/// What to show as chosen: automatic sign-in's session when there is one, else the choice made here before, else the
+/// desktop in use (the sign-in screen's own memory cannot be read without the administrator).
+pub fn chosen(remembered: Option<Desktop>) -> Desktop {
+    let texts: Vec<String> = settings_files(Path::new("/etc")).iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
+    autologin_session(texts.iter().map(String::as_str)).or(remembered).unwrap_or_else(running)
+}
+
+/// Points automatic sign-in and the sign-in screen at `to`, for the settings under `etc` and the sign-in screen's memory
+/// in `state`. Returns how many files changed.
+pub fn apply_in(etc: &Path, state: &Path, entries: &Path, to: Desktop) -> Result<usize, String> {
+    let target = entry(entries, to);
+    if !target.is_file() {
+        return Err(format!("{} is not installed, so nothing was changed.", to.title()));
+    }
+    let mut changed = 0;
+    let mut failed = Vec::new();
+    let last = target.to_string_lossy().to_string();
+    let mut files: Vec<(PathBuf, &str, String)> =
+        settings_files(etc).into_iter().map(|p| (p, "Autologin", to.id().to_string())).collect();
+    files.push((state.to_path_buf(), "Last", last));
+    for (path, section, value) in files {
+        match crate::sysupdate::x11_gate::rewrite_file(&path, |text| set_session(text, section, &value)) {
+            Ok(true) => changed += 1,
+            Ok(false) => {}
+            Err(e) => failed.push(format!("{}: {e}", path.display())),
+        }
+    }
+    if failed.is_empty() {
+        Ok(changed)
+    } else {
+        Err(failed.join("; "))
+    }
+}
+
+/// Runs as root (`zohara-settings --use-desktop NAME`).
+pub fn root_apply(name: &str) -> Result<usize, String> {
+    let to = Desktop::ALL.into_iter().find(|d| d.id() == name).ok_or_else(|| format!("there is no desktop called {name}"))?;
+    apply_in(Path::new("/etc"), Path::new("/var/lib/sddm/state.conf"), Path::new(ENTRIES), to)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entries_are_known_by_name_or_path() {
+        assert_eq!(Desktop::from_entry("plasma"), Some(Desktop::Plasma));
+        assert_eq!(Desktop::from_entry("/usr/share/wayland-sessions/zohara.desktop"), Some(Desktop::Zohara));
+        assert_eq!(Desktop::from_entry("cinnamon"), None);
+        assert_eq!(Desktop::from_entry(""), None);
+    }
+
+    #[test]
+    fn only_the_session_line_of_its_section_changes() {
+        let text = "[General]\nSession=x\n\n[Autologin]\nUser=a\nSession=plasma\nRelogin=false\n";
+        let new = set_session(text, "Autologin", "zohara").unwrap();
+        assert_eq!(new, "[General]\nSession=x\n\n[Autologin]\nUser=a\nSession=zohara\nRelogin=false\n");
+        assert_eq!(set_session(&new, "Autologin", "zohara"), None);
+        assert_eq!(set_session("[Autologin]\nSession=\n", "Autologin", "zohara"), None);
+        assert_eq!(set_session("[Last]\nUser=a\n", "Last", "/x"), None);
+    }
+
+    #[test]
+    fn the_last_file_wins() {
+        let a = "[Autologin]\nSession=plasma\n";
+        let b = "[Autologin]\nSession=zohara\n";
+        assert_eq!(autologin_session([a, b]), Some(Desktop::Zohara));
+        assert_eq!(autologin_session([b, a]), Some(Desktop::Plasma));
+        assert_eq!(autologin_session([a, "[Autologin]\nSession=cinnamon\n"]), None);
+        assert_eq!(autologin_session(["[General]\nSession=zohara\n"]), None);
+    }
+
+    #[test]
+    fn the_running_desktop() {
+        assert_eq!(running_from(Some("zohara")), Desktop::Zohara);
+        assert_eq!(running_from(Some("KDE")), Desktop::Plasma);
+        assert_eq!(running_from(None), Desktop::Plasma);
+    }
+
+    #[test]
+    fn changing_over_and_back() {
+        let root = std::env::temp_dir().join(format!("zs-desktop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (etc, entries) = (root.join("etc"), root.join("entries"));
+        std::fs::create_dir_all(etc.join("sddm.conf.d")).unwrap();
+        std::fs::create_dir_all(&entries).unwrap();
+        std::fs::write(entries.join("plasma.desktop"), "x").unwrap();
+        std::fs::write(etc.join("sddm.conf.d/auto.conf"), "[Autologin]\nUser=a\nSession=plasma\n").unwrap();
+        std::fs::write(etc.join("sddm.conf"), "[Theme]\nCurrent=breeze\n").unwrap();
+        let state = root.join("state.conf");
+        std::fs::write(&state, "[Last]\nSession=/usr/share/wayland-sessions/plasma.desktop\nUser=a\n").unwrap();
+
+        // not installed: nothing changes
+        assert!(apply_in(&etc, &state, &entries, Desktop::Zohara).is_err());
+        assert!(std::fs::read_to_string(&state).unwrap().contains("plasma.desktop"));
+
+        std::fs::write(entries.join("zohara.desktop"), "x").unwrap();
+        assert_eq!(apply_in(&etc, &state, &entries, Desktop::Zohara), Ok(2));
+        assert!(std::fs::read_to_string(etc.join("sddm.conf.d/auto.conf")).unwrap().contains("Session=zohara"));
+        assert!(std::fs::read_to_string(&state).unwrap().contains(&format!("Session={}", entries.join("zohara.desktop").display())));
+        assert_eq!(std::fs::read_to_string(etc.join("sddm.conf")).unwrap(), "[Theme]\nCurrent=breeze\n");
+        assert_eq!(apply_in(&etc, &state, &entries, Desktop::Plasma), Ok(2));
+        assert!(std::fs::read_to_string(etc.join("sddm.conf.d/auto.conf")).unwrap().contains("Session=plasma"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_link_is_not_followed() {
+        let root = std::env::temp_dir().join(format!("zs-desktop-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        std::fs::create_dir_all(root.join("entries")).unwrap();
+        std::fs::write(root.join("entries/zohara.desktop"), "x").unwrap();
+        std::fs::write(root.join("target"), "[Last]\nSession=plasma\n").unwrap();
+        std::os::unix::fs::symlink(root.join("target"), root.join("state.conf")).unwrap();
+        assert_eq!(apply_in(&root.join("etc"), &root.join("state.conf"), &root.join("entries"), Desktop::Zohara), Ok(0));
+        assert_eq!(std::fs::read_to_string(root.join("target")).unwrap(), "[Last]\nSession=plasma\n");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

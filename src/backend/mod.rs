@@ -6,6 +6,7 @@ pub mod autotz;
 pub mod balance;
 pub mod dbus;
 pub mod cube;
+pub mod desktop_session;
 pub mod desktop_style;
 pub mod desktops;
 pub mod display_extras;

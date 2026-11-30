@@ -235,6 +235,13 @@ pub fn build() -> gtk4::Widget {
     lighting_row.connect_activated(super::lighting::open);
     system_box.append(&super::in_list(&lighting_row));
 
+    // 4a. Desktop: only when there is more than Plasma to choose
+    if crate::backend::desktop_session::offered() {
+        let desktop_row = build_action_row("Desktop", "Plasma, or Zohara's own desktop (experimental)", "preferences-desktop-symbolic");
+        desktop_row.connect_activated(super::desktop_session::open);
+        windows_box.append(&super::in_list(&desktop_row));
+    }
+
     // 5. Lock Screen
     let lock_row = build_action_row("Lock screen", "Lock screen images, apps, timeout status", "system-lock-screen-symbolic");
     lock_row.connect_activated(super::lockscreen::open);

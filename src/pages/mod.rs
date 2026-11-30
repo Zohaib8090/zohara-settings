@@ -11,6 +11,7 @@ pub mod personalization;
 pub mod themes;
 pub mod look_reset;
 pub mod lighting;
+pub mod desktop_session;
 pub mod lockscreen;
 pub mod text_input;
 pub mod start_menu;

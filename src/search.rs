@@ -221,6 +221,7 @@ pub static ENTRIES: &[Entry] = &[
     e!("Choose your mode", "Personalization", "dark light theme mode"),
     e!("Background", "Personalization", "wallpaper picture desktop image photo"),
     e!("Lock screen", "Personalization", "screen lock timeout inactivity"),
+    e!("Desktop", "Personalization", "zohara plasma session compositor experimental sign in"),
     e!("Fonts", "Personalization", "font family size text"),
     e!("Desktop cube", "Personalization", "3d cube desktops turn switch workspaces overview"),
     e!("Side panel: every open window", "Personalization", "cube overview side panel open windows tasks list all desktops move drag"),

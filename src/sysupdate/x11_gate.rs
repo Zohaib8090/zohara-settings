@@ -128,16 +128,21 @@ pub fn root_leave() -> Result<usize, String> {
     }
 }
 
-/// Repoints one file through a new file beside it (so a full disk cannot leave it cut off), keeping its owner and mode. Anything
-/// that is not a plain file is left alone: root must not follow a link out of a folder another account can write to.
 fn repoint_file(path: &Path, wayland: &str) -> std::io::Result<bool> {
+    rewrite_file(path, |text| repoint(text, wayland))
+}
+
+/// Changes one file through a new file beside it (so a full disk cannot leave it cut off), keeping its owner and mode. Anything
+/// that is not a plain file is left alone: root must not follow a link out of a folder another account can write to.
+/// `change` returns the new text, or nothing when the file is fine as it is.
+pub(crate) fn rewrite_file(path: &Path, change: impl FnOnce(&str) -> Option<String>) -> std::io::Result<bool> {
     use std::io::Write;
     use std::os::unix::fs::MetadataExt;
     let Ok(meta) = std::fs::symlink_metadata(path) else { return Ok(false) };
     if !meta.file_type().is_file() {
         return Ok(false);
     }
-    let Some(new) = repoint(&std::fs::read_to_string(path)?, wayland) else { return Ok(false) };
+    let Some(new) = change(&std::fs::read_to_string(path)?) else { return Ok(false) };
     let mut name = path.as_os_str().to_owned();
     name.push(".zohara-new");
     let tmp = std::path::PathBuf::from(name);

@@ -312,9 +312,10 @@ fn signin_group(me: &User, page: &gtk4::Box) -> adw::PreferencesGroup {
         in_background(
             move || {
                 if on {
+                    // the desktop in use now, which is what the person expects to sign in to
                     pkexec_sh(
-                        &format!("mkdir -p /etc/sddm.conf.d && printf '[Autologin]\\nUser=%s\\nSession=plasma\\n' \"$1\" > {AUTOLOGIN_CONF}"),
-                        &[&name],
+                        &format!("mkdir -p /etc/sddm.conf.d && printf '[Autologin]\\nUser=%s\\nSession=%s\\n' \"$1\" \"$2\" > {AUTOLOGIN_CONF}"),
+                        &[&name, crate::backend::desktop_session::running().id()],
                         None,
                     )
                 } else {

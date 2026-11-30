@@ -150,6 +150,20 @@ fn main() -> glib::ExitCode {
             }
         }
     }
+    // Root helper: which desktop the next sign-in starts (Personalization > Desktop).
+    if let Some(i) = args.iter().position(|a| a == "--use-desktop") {
+        let name = args.get(i + 1).cloned().unwrap_or_default();
+        match backend::desktop_session::root_apply(&name) {
+            Ok(n) => {
+                println!("Sign-in settings changed: {n}");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+    }
     // Root helper: after an update removed Plasma (X11), sign-in settings that pointed at it move to Plasma (Wayland).
     if args.iter().any(|a| a == "--leave-plasma-x11") {
         match sysupdate::x11_gate::root_leave() {

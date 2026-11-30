@@ -439,13 +439,15 @@ pub struct Dirs {
     pub apps: PathBuf,
     /// `~/.local/share/applications`
     pub menu: PathBuf,
+    /// Moves a replaced copy to the Trash.
+    pub trash: fn(&Path) -> Result<(), String>,
 }
 
 impl Dirs {
     pub fn real() -> Dirs {
         let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
         let data = std::env::var("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|_| home.join(".local/share"));
-        Dirs { apps: data.join("zohara/archive-apps"), menu: data.join("applications") }
+        Dirs { apps: data.join("zohara/archive-apps"), menu: data.join("applications"), trash }
     }
 }
 
@@ -458,6 +460,8 @@ pub struct Installed {
     pub dir: PathBuf,
     pub exec: PathBuf,
     pub desktop_file: PathBuf,
+    /// After a replacement: where the old copy went.
+    pub note: Option<String>,
 }
 
 /// A value for the `Exec=` line of a desktop file: quoted, with the characters the format treats specially escaped.
@@ -498,7 +502,209 @@ fn looks_startable(path: &Path) -> bool {
     }
 }
 
+// ── Is it installed already? ────────────────────────────────────────────────────────────────────────────────────
+
+/// A copy of the app that is already here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Existing {
+    /// Installed from an archive by Zohara, so it can be replaced. `same_name` false: only the program inside is called the
+    /// same, so it may well be a different app.
+    Archive { app: Installed, same_name: bool },
+    /// Installed another way (a system package, Flathub, by hand): Zohara cannot replace it, only add a second one.
+    Elsewhere { name: String, how: &'static str },
+}
+
+/// A name without spaces and punctuation, lowercase: "Antigravity IDE", "antigravity-ide" and "Antigravity_IDE" are the
+/// same words. "+" and "#" are kept: "Notepad++" is not "Notepad", "C#" is not "C".
+fn plain(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric() || matches!(c, '+' | '#')).flat_map(char::to_lowercase).collect()
+}
+
+/// The program's own name inside the app folder, or nothing when many different apps use that name.
+fn program_key(exec_rel: &str) -> Option<String> {
+    const GENERIC: &[&str] = &[
+        "app", "apprun", "run", "start", "startup", "launch", "launcher", "main", "bin", "game", "client", "server", "studio", "desktop", "linux", "runner", "electron", "chrome", "eclipse",
+        "idea", "java", "javaw", "node", "nwjs", "python", "python3", "bash", "env", "flatpak", "wine",
+    ];
+    let file = exec_rel.rsplit('/').next()?;
+    let low = file.to_lowercase();
+    let key = plain(low.trim_end_matches(".sh").trim_end_matches(".appimage"));
+    (key.len() >= 3 && !GENERIC.contains(&key.as_str())).then_some(key)
+}
+
+const FROM_PACKAGES: &str = "It was installed from the system packages.";
+const FROM_FLATPAK: &str = "It was installed from Flathub.";
+
+/// Where menu entries of other installs live, each with the sentence that says how that copy got here.
+pub fn other_menus() -> Vec<(PathBuf, &'static str)> {
+    let dirs = Dirs::real();
+    let data = dirs.menu.parent().map(Path::to_path_buf).unwrap_or_default();
+    vec![
+        (PathBuf::from("/usr/share/applications"), FROM_PACKAGES),
+        (PathBuf::from("/usr/local/share/applications"), "It was installed by hand for the whole computer."),
+        (PathBuf::from("/var/lib/flatpak/exports/share/applications"), FROM_FLATPAK),
+        (data.join("flatpak/exports/share/applications"), FROM_FLATPAK),
+        (dirs.menu.clone(), "It has its own entry in your Start menu."),
+    ]
+}
+
+/// The name and command of a visible app entry, from the main part of a desktop file.
+fn visible_entry(text: &str) -> Option<(String, String)> {
+    let main = text.lines().map(str::trim).skip_while(|l| *l != "[Desktop Entry]").skip(1).take_while(|l| !l.starts_with('['));
+    let (mut name, mut exec) = (None, String::new());
+    for l in main {
+        if l == "NoDisplay=true" || l == "Hidden=true" || l.starts_with("X-Zohara-WebApp=") {
+            return None;
+        }
+        if let Some(n) = l.strip_prefix("Name=") {
+            name.get_or_insert_with(|| n.to_string());
+        } else if let Some(e) = l.strip_prefix("Exec=") {
+            exec = e.to_string();
+        }
+    }
+    Some((name?, exec))
+}
+
+/// Whether a menu entry from somewhere else is this app: by its name, its file name ("org.telegram.desktop") or the
+/// program it starts ("Visual Studio Code" starts "code").
+fn entry_is(file: &Path, name: &str, exec: &str, wanted: &str, program: Option<&str>) -> bool {
+    let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let started = exec.split_whitespace().map(|w| w.trim_matches(['"', '\''])).find(|w| !w.contains('=') && !w.ends_with("/env") && *w != "env");
+    let mut theirs: Vec<String> = [name, stem.as_str(), stem.rsplit('.').next().unwrap_or("")].iter().filter_map(|w| program_key(w)).collect();
+    theirs.extend(started.and_then(program_key));
+    (!wanted.is_empty() && plain(name) == wanted) || theirs.iter().any(|t| Some(t.as_str()) == program || t == wanted)
+}
+
+/// Copies of this app that are already installed: archive apps first (same name before same program), then other installs
+/// found in any of `menus`.
+pub fn existing_copies(name: &str, exec_rel: &str, dirs: &Dirs, menus: &[(PathBuf, &'static str)]) -> Vec<Existing> {
+    let (wanted, program) = (plain(name), program_key(exec_rel));
+    let mut out: Vec<Existing> = list_installed(dirs)
+        .into_iter()
+        .filter_map(|app| {
+            let same_name = !wanted.is_empty() && plain(&app.name) == wanted;
+            let theirs = app.exec.strip_prefix(&app.dir).ok().and_then(|p| program_key(&p.to_string_lossy()));
+            (same_name || (program.is_some() && theirs == program)).then_some(Existing::Archive { app, same_name })
+        })
+        .collect();
+    out.sort_by_key(|c| !matches!(c, Existing::Archive { same_name: true, .. }));
+    for (dir, how) in menus {
+        let Ok(rd) = std::fs::read_dir(dir) else { continue };
+        let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "desktop")).collect();
+        files.sort();
+        for f in files {
+            // Zohara's own archive entries are counted above
+            if f.file_name().is_some_and(|n| n.to_string_lossy().starts_with("zohara-archive-")) {
+                continue;
+            }
+            let Some((theirs, exec)) = std::fs::read_to_string(&f).ok().as_deref().and_then(visible_entry) else { continue };
+            if entry_is(&f, &theirs, &exec, &wanted, program.as_deref()) && !out.iter().any(|c| matches!(c, Existing::Elsewhere { how: h, .. } if h == how)) {
+                out.push(Existing::Elsewhere { name: theirs, how });
+            }
+        }
+    }
+    out
+}
+
+/// Whether a program from this folder is running, was started in it (the menu entry starts apps there) or was given one of
+/// its files to run, or any program has one of its files open.
+pub fn running_from(dir: &Path) -> bool {
+    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let inside = |link: PathBuf| std::fs::read_link(link).is_ok_and(|to| to.starts_with(&dir));
+    let named = |file: PathBuf| std::fs::read(file).is_ok_and(|args| args.split(|b| *b == 0).any(|a| Path::new(&*String::from_utf8_lossy(a)).starts_with(&dir)));
+    let program = std::fs::read_dir("/proc").is_ok_and(|rd| rd.flatten().any(|e| inside(e.path().join("exe")) || inside(e.path().join("cwd")) || named(e.path().join("cmdline"))));
+    program || crate::backend::app_details::in_use(&[dir])
+}
+
+/// Holds the apps folder until dropped.
+struct Lock(std::fs::File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // released outright: a program being started elsewhere in Settings can hold a copy of the file for a moment
+        let _ = self.0.unlock();
+    }
+}
+
+/// One change to the apps folder at a time: Settings and "Install as an app" can both be at work. The system also releases
+/// the lock when the program dies.
+fn lock(dirs: &Dirs) -> Result<Lock, String> {
+    std::fs::create_dir_all(&dirs.apps).map_err(|e| format!("Could not create the apps folder: {e}"))?;
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dirs.apps.join(".lock")).map_err(|e| format!("Could not use the apps folder: {e}"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Lock(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Err("Another app is being installed or removed. Wait until that has finished.".into()),
+        Err(std::fs::TryLockError::Error(e)) => Err(format!("Could not use the apps folder: {e}")),
+    }
+}
+
+/// Tidies up after an install that was cut off (power loss, Settings closed). Only called while holding the lock, so
+/// nothing found here is still in use.
+fn recover(dirs: &Dirs) {
+    let Ok(rd) = std::fs::read_dir(&dirs.apps) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with(".staging-") {
+            let _ = std::fs::remove_dir_all(e.path());
+        } else if let Some(rest) = name.strip_prefix(".old-") {
+            // ".old-<slug>-<number>": put it back if the app's folder never got its replacement, otherwise let it go
+            let slug = rest.rsplit_once('-').map_or(rest, |(s, _)| s);
+            let dest = dirs.apps.join(slug);
+            if !dest.exists() && e.path().join(META).exists() {
+                let _ = std::fs::rename(e.path(), dest);
+            } else if dest.join(META).exists() {
+                let_go(&e.path(), slug, dirs);
+            }
+        }
+    }
+}
+
+/// Puts right what a cut-off install left behind, when nothing else is being installed just now.
+pub fn tidy(dirs: &Dirs) {
+    if dirs.apps.is_dir() {
+        if let Ok(_lock) = lock(dirs) {
+            recover(dirs);
+        }
+    }
+}
+
+/// Installs a new app in a folder of its own. An installed app is never overwritten here: see [`replace`].
 pub fn install(archive: &Path, name: &str, exec_rel: &str, dirs: &Dirs) -> Result<Installed, String> {
+    let _lock = lock(dirs)?;
+    recover(dirs);
+    let wanted = plain(name);
+    if list_installed(dirs).iter().any(|a| !wanted.is_empty() && plain(&a.name) == wanted) {
+        return Err(format!("{} is already installed. Choose Replace to swap it for this copy.", name.trim()));
+    }
+    // another app may already use the folder this name would get ("C++ Studio" and "C Studio", or names in another script)
+    let base = slug(name.trim());
+    let mut folder = base.clone();
+    let mut n = 1;
+    while dirs.apps.join(&folder).join(META).exists() {
+        n += 1;
+        folder = format!("{base}-{n}");
+    }
+    unpack(archive, name, exec_rel, &folder, dirs)
+}
+
+/// Swaps an installed archive app (`old_slug`) for the one in `archive`. It keeps its folder and its name, so shortcuts
+/// keep working. The old copy goes to the Trash: some apps keep settings or saved games inside their own folder.
+pub fn replace(archive: &Path, exec_rel: &str, old_slug: &str, dirs: &Dirs) -> Result<Installed, String> {
+    let _lock = lock(dirs)?;
+    recover(dirs);
+    let old = list_installed(dirs).into_iter().find(|a| a.slug == old_slug).ok_or("The app to replace was not installed from an archive by Zohara.")?;
+    if running_from(&old.dir) {
+        return Err(open_message(&old.name));
+    }
+    unpack(archive, &old.name, exec_rel, &old.slug, dirs)
+}
+
+fn open_message(name: &str) -> String {
+    format!("{name} is open, or another program is using its folder. Close it completely, then try again.")
+}
+
+/// Unpacks beside the destination and swaps it in only when everything worked; an old copy survives any failure.
+fn unpack(archive: &Path, name: &str, exec_rel: &str, slug: &str, dirs: &Dirs) -> Result<Installed, String> {
     let info = inspect(archive)?;
     if let Some(p) = &info.problem {
         return Err(p.clone());
@@ -513,13 +719,11 @@ pub fn install(archive: &Path, name: &str, exec_rel: &str, dirs: &Dirs) -> Resul
     if name.is_empty() {
         return Err("Give the app a name.".into());
     }
-    let slug = slug(name);
-    let dest = dirs.apps.join(&slug);
+    let dest = dirs.apps.join(slug);
     let meta = dest.join(META);
     if dest.exists() && !meta.exists() {
         return Err(format!("There is already a folder called {slug} that Zohara did not create; choose another name."));
     }
-    std::fs::create_dir_all(&dirs.apps).map_err(|e| format!("Could not create the apps folder: {e}"))?;
     let staging = dirs.apps.join(format!(".staging-{slug}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
@@ -549,19 +753,87 @@ pub fn install(archive: &Path, name: &str, exec_rel: &str, dirs: &Dirs) -> Resul
             let _ = std::fs::set_permissions(&exec_in_staging, p);
         }
     }
-    if dest.exists() {
-        std::fs::remove_dir_all(&dest).map_err(|e| format!("Could not replace the old copy: {e}"))?;
+    let desktop_file = dirs.menu.join(format!("zohara-archive-{slug}.desktop"));
+    // written before the swap, so the folder is never in place without its record
+    let meta_json = serde_json::json!({ "name": name, "slug": slug, "exec": exec_rel, "desktop_file": desktop_file.to_string_lossy(), "from": archive.to_string_lossy() });
+    if let Err(e) = std::fs::write(staging.join(META), meta_json.to_string()) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(format!("Could not finish installing: {e}"));
     }
-    std::fs::rename(&staging, &dest).map_err(|e| format!("Could not finish installing: {e}"))?;
+    // unpacking takes a while: the old copy may have been opened meanwhile
+    if dest.exists() && running_from(&dest) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(open_message(name));
+    }
+    // the old copy is moved aside, and stays there until the new one and its menu entry are in place
+    // a name nothing else has: whatever is already there is never deleted
+    let aside = (0..)
+        .map(|n| dirs.apps.join(format!(".old-{slug}-{}{n}", std::process::id())))
+        .find(|p| !p.exists())
+        .ok_or("Could not replace the old copy.")?;
+    let had_old = dest.exists();
+    if had_old {
+        if let Err(e) = std::fs::rename(&dest, &aside) {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(format!("Could not replace the old copy: {e}"));
+        }
+    }
+    let put_back = || {
+        if had_old {
+            let _ = std::fs::rename(&aside, &dest);
+        }
+    };
+    if let Err(e) = std::fs::rename(&staging, &dest) {
+        put_back();
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(format!("Could not finish installing: {e}"));
+    }
 
     let exec = dest.join(exec_rel);
     let icon = info.icon.as_ref().map(|i| dest.join(i).to_string_lossy().to_string()).unwrap_or_else(|| "application-x-executable".to_string());
-    let desktop_file = dirs.menu.join(format!("zohara-archive-{slug}.desktop"));
-    std::fs::create_dir_all(&dirs.menu).map_err(|e| e.to_string())?;
-    std::fs::write(&desktop_file, desktop_text(name, &exec, &dest, &icon)).map_err(|e| format!("Could not add it to the Start menu: {e}"))?;
-    let meta_json = serde_json::json!({ "name": name, "slug": slug, "exec": exec_rel, "desktop_file": desktop_file.to_string_lossy(), "from": archive.to_string_lossy() });
-    let _ = std::fs::write(&meta, meta_json.to_string());
-    Ok(Installed { name: name.to_string(), slug, dir: dest, exec, desktop_file })
+    if let Err(e) = write_whole(&desktop_file, &desktop_text(name, &exec, &dest, &icon)) {
+        let _ = std::fs::remove_dir_all(&dest);
+        put_back();
+        return Err(format!("Could not add it to the Start menu: {e}"));
+    }
+    let note = had_old.then(|| let_go(&aside, slug, dirs));
+    Ok(Installed { name: name.to_string(), slug: slug.to_string(), dir: dest, exec, desktop_file, note })
+}
+
+/// Writes a file in one step, so a failure leaves the previous one as it was.
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let new = path.with_extension("desktop.new");
+    std::fs::write(&new, text)?;
+    std::fs::rename(&new, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&new);
+    })
+}
+
+/// Sends the replaced copy to the Trash under a name a person recognises. Returns the sentence saying where it is now.
+fn let_go(aside: &Path, slug: &str, dirs: &Dirs) -> String {
+    // never on top of a copy kept from an earlier time
+    let mut named = dirs.apps.join(format!("{slug} (replaced copy)"));
+    let mut n = 1;
+    while named.exists() {
+        n += 1;
+        named = dirs.apps.join(format!("{slug} (replaced copy {n})"));
+    }
+    let old = match std::fs::rename(aside, &named) {
+        Ok(()) => named,
+        Err(_) => aside.to_path_buf(),
+    };
+    match (dirs.trash)(&old) {
+        Ok(()) => "The old copy is in the Trash.".to_string(),
+        Err(_) => format!("The old copy could not be moved to the Trash. It is kept in {}; delete that folder when you no longer need it.", old.display()),
+    }
+}
+
+fn trash(path: &Path) -> Result<(), String> {
+    let done = Command::new("gio").arg("trash").arg("--").arg(path).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    done.status.success().then_some(()).ok_or_else(|| String::from_utf8_lossy(&done.stderr).trim().to_string())
 }
 
 /// Apps installed from archives, newest name order.
@@ -569,14 +841,20 @@ pub fn list_installed(dirs: &Dirs) -> Vec<Installed> {
     let Ok(rd) = std::fs::read_dir(&dirs.apps) else { return Vec::new() };
     let mut out: Vec<Installed> = rd
         .flatten()
+        // a folder starting with a dot is an install in progress; one whose record names another folder is a replaced copy
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
         .filter_map(|e| {
             let dir = e.path();
             let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join(META)).ok()?).ok()?;
             let slug = v["slug"].as_str()?.to_string();
+            if dir.file_name()?.to_str()? != slug {
+                return None;
+            }
             Some(Installed {
                 name: v["name"].as_str()?.to_string(),
                 exec: dir.join(v["exec"].as_str()?),
                 desktop_file: dirs.menu.join(format!("zohara-archive-{slug}.desktop")),
+                note: None,
                 slug,
                 dir,
             })
@@ -592,6 +870,8 @@ pub fn remove(slug: &str, dirs: &Dirs) -> Result<(), String> {
         return Err("Not a valid app name.".into());
     }
     let dir = dirs.apps.join(slug);
+    let _lock = lock(dirs)?;
+    recover(dirs);
     if !dir.join(META).exists() {
         return Err("This app was not installed from an archive by Zohara.".into());
     }
@@ -602,6 +882,7 @@ pub fn remove(slug: &str, dirs: &Dirs) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::process::CommandExt;
 
     fn e(path: &str, exec: bool) -> Entry {
         Entry { path: path.into(), kind: EntryKind::File, executable: exec, link: None, size: 100 }
@@ -727,6 +1008,14 @@ mod tests {
         p
     }
 
+    /// A Trash for tests: the folder "trash" beside the apps folder, never putting one thing on top of another.
+    fn test_trash(p: &Path) -> Result<(), String> {
+        let bin = p.parent().and_then(Path::parent).ok_or("no parent")?.join("trash");
+        let name = p.file_name().ok_or("no name")?.to_string_lossy().to_string();
+        let to = std::iter::once(bin.join(&name)).chain((2..).map(|n| bin.join(format!("{name}.{n}")))).find(|t| !t.exists()).ok_or("full")?;
+        std::fs::rename(p, to).map_err(|e| e.to_string())
+    }
+
     #[test]
     fn install_run_list_and_remove_a_real_archive() {
         use std::os::unix::fs::PermissionsExt;
@@ -747,7 +1036,8 @@ mod tests {
         assert_eq!(info.candidates[0], "hello");
         assert_eq!(info.icon.as_deref(), Some("icon.png"));
 
-        let dirs = Dirs { apps: work.join("apps"), menu: work.join("menu") };
+        std::fs::create_dir_all(work.join("trash")).unwrap();
+        let dirs = Dirs { apps: work.join("apps"), menu: work.join("menu"), trash: test_trash };
         let done = install(&archive, "Hello", "hello", &dirs).unwrap();
         assert_eq!(done.slug, "hello");
         assert!(done.exec.ends_with("apps/hello/hello"), "the top folder is stripped");
@@ -757,9 +1047,103 @@ mod tests {
         assert!(text.contains("Name=Hello") && text.contains("icon.png") && text.contains("X-Zohara-ArchiveApp=true"));
         assert_eq!(list_installed(&dirs).len(), 1);
 
-        // installing again replaces; a program that is not in the archive is refused
-        assert!(install(&archive, "Hello", "hello", &dirs).is_ok());
+        // installing again never overwrites by itself
+        std::fs::write(done.dir.join("saves.txt"), "mine").unwrap();
+        let err = install(&archive, "Hello", "hello", &dirs).unwrap_err();
+        assert!(err.contains("already installed"), "{err}");
+        assert!(install(&archive, "  hello ", "hello", &dirs).is_err(), "the same name written differently");
+        assert!(done.dir.join("saves.txt").exists(), "the installed copy is untouched");
+
+        // while one change is under way, another waits its turn
+        let held = lock(&dirs).unwrap();
+        assert!(replace(&archive, "hello", "hello", &dirs).unwrap_err().contains("Another app"));
+        assert!(install(&archive, "Other", "hello", &dirs).unwrap_err().contains("Another app"));
+        assert!(remove("hello", &dirs).is_err());
+        drop(held);
+
+        // failures leave the old copy: a wrong program, and a menu entry that cannot be written
+        assert!(replace(&archive, "nothing", "hello", &dirs).is_err());
+        std::fs::remove_file(&done.desktop_file).unwrap();
+        std::fs::create_dir_all(done.desktop_file.join("in-the-way")).unwrap();
+        let err = replace(&archive, "hello", "hello", &dirs).unwrap_err();
+        assert!(err.contains("Start menu"), "{err}");
+        assert!(done.dir.join("saves.txt").exists(), "the old copy is back");
+        assert!(install(&archive, "Fresh", "hello", &Dirs { menu: done.exec.clone(), ..dirs.clone() }).is_err());
+        assert!(!dirs.apps.join("fresh").exists(), "a failed first install leaves nothing behind");
+        std::fs::remove_dir_all(&done.desktop_file).unwrap();
+
+        // replacing keeps one copy, the same folder and name, and the old one goes to the Trash with everything in it
+        let again = replace(&archive, "hello", "hello", &dirs).unwrap();
+        assert_eq!((again.slug.as_str(), again.name.as_str()), ("hello", "Hello"));
+        assert_eq!(again.note.as_deref(), Some("The old copy is in the Trash."));
+        assert!(!again.dir.join("saves.txt").exists());
+        assert!(work.join("trash/hello (replaced copy)/saves.txt").exists());
+        assert_eq!(list_installed(&dirs).len(), 1);
+        assert!(replace(&archive, "hello", "../x", &dirs).is_err());
+        assert!(replace(&archive, "hello", "absent", &dirs).is_err());
         assert!(install(&archive, "Hello", "nothing", &dirs).is_err());
+
+        // a Trash that refuses keeps the old copy where it can be found, and out of the list
+        let no_trash = Dirs { trash: |_| Err("no".into()), ..dirs.clone() };
+        let kept = replace(&archive, "hello", "hello", &no_trash).unwrap();
+        assert!(kept.note.unwrap().contains("(replaced copy)"));
+        let kept = replace(&archive, "hello", "hello", &no_trash).unwrap();
+        assert!(kept.note.unwrap().contains("(replaced copy 2)"));
+        assert_eq!(list_installed(&dirs).len(), 1);
+        assert!(dirs.apps.join("hello (replaced copy)").join(META).exists(), "the earlier kept copy is untouched");
+        std::fs::remove_dir_all(dirs.apps.join("hello (replaced copy)")).unwrap();
+        std::fs::remove_dir_all(dirs.apps.join("hello (replaced copy 2)")).unwrap();
+
+        // a copy that is open is left alone: a file held, a program started in the folder, a program given one of its files
+        let held = std::fs::File::open(again.dir.join("lib/data.txt")).unwrap();
+        assert!(replace(&archive, "hello", "hello", &dirs).unwrap_err().contains("is open"));
+        drop(held);
+        let mut open = Command::new("sleep").arg("60").current_dir(&again.dir).spawn().unwrap();
+        assert!(running_from(&again.dir));
+        let _ = open.kill();
+        let _ = open.wait();
+        // the file is only named, never opened (the shell waits on its own input, so no second process is left behind)
+        let mut open = Command::new("sh").args(["-c", "read line"]).arg(again.dir.join("lib/data.txt")).current_dir("/").stdin(Stdio::piped()).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(running_from(&again.dir));
+        let _ = open.kill();
+        let _ = open.wait();
+        std::fs::copy("/bin/sleep", again.dir.join("own-program")).unwrap();
+        // only its own program file ties this one to the folder
+        let mut open = Command::new(again.dir.join("own-program")).arg0("x").arg("60").current_dir("/").spawn().unwrap();
+        assert!(running_from(&again.dir));
+        let _ = open.kill();
+        let _ = open.wait();
+        assert!(!running_from(&again.dir));
+
+        // cut off halfway through a swap: the old copy comes back, half-unpacked files go
+        std::fs::rename(&again.dir, dirs.apps.join(".old-hello-1")).unwrap();
+        std::fs::create_dir_all(dirs.apps.join(".staging-x-1")).unwrap();
+        install(&archive, "Another", "hello", &dirs).unwrap();
+        assert!(again.dir.join("hello").exists() && !dirs.apps.join(".staging-x-1").exists());
+        remove("another", &dirs).unwrap();
+
+        // cut off after the new copy was in place: the old one goes to the Trash, never back over the new one
+        fake_app(&dirs, ".old-hello-7", "Hello", "hello");
+        std::fs::write(dirs.apps.join(".old-hello-7/old-saves"), "x").unwrap();
+        tidy(&dirs);
+        assert!(!dirs.apps.join(".old-hello-7").exists() && again.dir.join("hello").exists());
+        assert!(std::fs::read_dir(work.join("trash")).unwrap().flatten().any(|e| e.path().join("old-saves").exists()));
+        // the folder name may itself hold dashes and digits
+        std::fs::create_dir_all(dirs.apps.join(".old-my-app-2-912")).unwrap();
+        std::fs::write(dirs.apps.join(".old-my-app-2-912").join(META), "{}").unwrap();
+        tidy(&dirs);
+        assert!(dirs.apps.join("my-app-2").join(META).exists());
+        std::fs::remove_dir_all(dirs.apps.join("my-app-2")).unwrap();
+
+        // two names that would share a folder get one each
+        let one = install(&archive, "C Studio", "hello", &dirs).unwrap();
+        let two = install(&archive, "C-Studio!", "hello", &dirs);
+        assert!(two.is_err(), "the same words are the same app");
+        let two = install(&archive, "C++ Studio", "hello", &dirs).unwrap();
+        assert_eq!((one.slug.as_str(), two.slug.as_str()), ("c-studio", "c-studio-2"));
+        remove("c-studio", &dirs).unwrap();
+        remove("c-studio-2", &dirs).unwrap();
 
         remove("hello", &dirs).unwrap();
         assert!(!done.dir.exists() && !done.desktop_file.exists());
@@ -769,10 +1153,58 @@ mod tests {
         let _ = std::fs::remove_dir_all(&work);
     }
 
+    fn fake_app(dirs: &Dirs, slug: &str, name: &str, exec: &str) {
+        let d = dirs.apps.join(slug);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(META), serde_json::json!({ "name": name, "slug": slug, "exec": exec }).to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_copy_that_is_already_here_is_found() {
+        let work = scratch("copies");
+        let dirs = Dirs { apps: work.join("apps"), menu: work.join("menu"), trash: test_trash };
+        let system = work.join("system");
+        std::fs::create_dir_all(&system).unwrap();
+        std::fs::create_dir_all(&dirs.menu).unwrap();
+        let menus = vec![(system.clone(), FROM_PACKAGES), (dirs.menu.clone(), "own")];
+        assert!(existing_copies("Antigravity", "antigravity", &dirs, &menus).is_empty());
+
+        std::fs::write(system.join("antigravity-ide.desktop"), "[Desktop Entry]\nName=Antigravity IDE\nExec=/usr/bin/antigravity-ide %F\n[Desktop Action n]\nName=Antigravity\n").unwrap();
+        std::fs::write(system.join("hidden.desktop"), "[Desktop Entry]\nName=Antigravity\nNoDisplay=true\n").unwrap();
+        std::fs::write(dirs.menu.join("zohara-webapp-a.desktop"), "[Desktop Entry]\nName=Antigravity\nX-Zohara-WebApp=a\n").unwrap();
+        // "Antigravity IDE" is another app; hidden entries, actions and websites do not count
+        assert!(existing_copies("Antigravity", "antigravity", &dirs, &menus).is_empty());
+        let ide = [Existing::Elsewhere { name: "Antigravity IDE".into(), how: FROM_PACKAGES }];
+        assert_eq!(existing_copies("antigravity-ide", "antigravity-ide", &dirs, &menus), ide);
+        // found by the program it starts, even when the archive is called something else
+        assert_eq!(existing_copies("Antigravity", "bin/antigravity-ide", &dirs, &menus), ide);
+        std::fs::write(system.join("code.desktop"), "[Desktop Entry]\nName=Visual Studio Code\nExec=env X=1 /usr/bin/code %F\n").unwrap();
+        std::fs::write(system.join("org.telegram.desktop.desktop"), "[Desktop Entry]\nName=Telegram Desktop\nExec=Telegram -- %U\n").unwrap();
+        assert_eq!(existing_copies("VSCode", "code", &dirs, &menus).len(), 1);
+        assert_eq!(existing_copies("Telegram", "Telegram", &dirs, &menus).len(), 1);
+        assert!(existing_copies("Some Game", "runner", &dirs, &menus).is_empty());
+
+        fake_app(&dirs, "antigravity", "Antigravity", "antigravity");
+        fake_app(&dirs, "my-ide", "My IDE", "antigravity-ide");
+        let found = |name: &str, exec: &str| {
+            existing_copies(name, exec, &dirs, &[]).into_iter().filter_map(|c| match c { Existing::Archive { app, same_name } => Some((app.slug, same_name)), _ => None }).collect::<Vec<_>>()
+        };
+        assert_eq!(found("Antigravity", "antigravity"), [("antigravity".to_string(), true)]);
+        // only the program matches: it may be another app, and is marked so
+        assert_eq!(found("Something else", "bin/antigravity-ide"), [("my-ide".to_string(), false)]);
+        // program names that many apps share prove nothing
+        fake_app(&dirs, "one", "One", "electron");
+        assert!(found("Two", "electron").is_empty());
+        // names that only share a folder name are different apps
+        fake_app(&dirs, "notepad", "Notepad", "np");
+        assert!(found("Notepad++", "npp").is_empty());
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
     #[test]
     fn a_folder_zohara_did_not_make_is_never_replaced_or_removed() {
         let work = scratch("foreign");
-        let dirs = Dirs { apps: work.join("apps"), menu: work.join("menu") };
+        let dirs = Dirs { apps: work.join("apps"), menu: work.join("menu"), trash: test_trash };
         std::fs::create_dir_all(dirs.apps.join("keep")).unwrap();
         std::fs::write(dirs.apps.join("keep/mine.txt"), "mine").unwrap();
         assert!(remove("keep", &dirs).is_err());
@@ -817,6 +1249,13 @@ pub fn install_from_file_manager(path: &str) -> i32 {
         return 1;
     }
     let Some(exec) = info.candidates.first() else { return 1 };
+    tidy(&Dirs::real());
+    // there is no window here to ask in, so nothing that is installed already is touched or doubled
+    if let Some(copy) = existing_copies(&info.suggested_name, exec, &Dirs::real(), &other_menus()).first() {
+        let (title, how) = already_installed(copy);
+        notify(&title, &format!("{how} Nothing was changed. To replace or add it, use Settings > Apps > Install from an archive."), "dialog-information");
+        return 1;
+    }
     match install(file, &info.suggested_name, exec, &Dirs::real()) {
         Ok(done) => {
             notify(&format!("{} is installed", done.name), "It is in the Start menu. Settings > Apps > Apps from archives removes it again.", "emblem-ok-symbolic");
@@ -826,6 +1265,15 @@ pub fn install_from_file_manager(path: &str) -> i32 {
             notify("Couldn't install the app", &e, "dialog-error");
             1
         }
+    }
+}
+
+/// A title and one sentence about the copy that is already here.
+pub fn already_installed(copy: &Existing) -> (String, String) {
+    match copy {
+        Existing::Archive { app, same_name: true } => (format!("{} is already installed", app.name), "It was installed from an archive.".to_string()),
+        Existing::Archive { app, .. } => ("This app may be installed already".to_string(), format!("{} starts a program with the same name.", app.name)),
+        Existing::Elsewhere { name, how } => (format!("{name} is already installed"), how.to_string()),
     }
 }
 

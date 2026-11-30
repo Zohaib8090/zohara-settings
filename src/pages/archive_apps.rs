@@ -54,6 +54,7 @@ fn fill(holder: &gtk4::Box) {
     add_row.add_suffix(&pick);
     g.add(&add_row);
 
+    ai::tidy(&ai::Dirs::real());
     let installed = ai::list_installed(&ai::Dirs::real());
     if installed.is_empty() {
         let r = adw::ActionRow::new();
@@ -170,20 +171,144 @@ fn offer_install(holder: &gtk4::Box, path: PathBuf, info: ai::Inspection) {
             return;
         }
         let exec = info.candidates.get(program.selected() as usize).cloned().unwrap_or_default();
-        let (name, path, holder) = (name.text().to_string(), path.clone(), holder2.clone());
-        let n = name.clone();
-        in_background(
-            move || ai::install(&path, &n, &exec, &ai::Dirs::real()),
-            move |r| {
-                match r {
-                    Ok(done) => message(&holder, &format!("{} is installed", done.name), "It is in the Start menu. You can remove it from this list later."),
-                    Err(e) => message(&holder, "Couldn't install the app", &e),
-                }
-                fill(&holder);
-            },
-        );
+        let job = Job { path: path.clone(), name: name.text().trim().to_string(), exec, different: Vec::new(), second: false };
+        if job.name.is_empty() {
+            message(&holder2, "Couldn't install the app", "Give the app a name.");
+            return;
+        }
+        check_then_install(&holder2, job);
     });
     d.present(Some(holder));
+}
+
+/// What the person asked to install.
+#[derive(Clone)]
+struct Job {
+    path: PathBuf,
+    name: String,
+    exec: String,
+    /// Apps with the same program name that the person said are different apps.
+    different: Vec<String>,
+    /// The person asked for a second copy beside one installed another way.
+    second: bool,
+}
+
+/// Installs straight away only when no copy of the app is here yet; otherwise asks what to do about the one that is.
+fn check_then_install(holder: &gtk4::Box, job: Job) {
+    let holder = holder.clone();
+    let looked = job.clone();
+    in_background(
+        move || {
+            ai::tidy(&ai::Dirs::real());
+            ai::existing_copies(&looked.name, &looked.exec, &ai::Dirs::real(), &ai::other_menus())
+        },
+        move |copies| match copies.into_iter().find(|c| still_to_ask(c, &job)) {
+            None => run_install(&holder, job, None),
+            Some(ai::Existing::Archive { app, same_name }) => ask_replace(&holder, job, app, same_name),
+            Some(copy @ ai::Existing::Elsewhere { .. }) => ask_second_copy(&holder, job, &copy),
+        },
+    );
+}
+
+/// Whether the person still has to be asked about this copy.
+fn still_to_ask(copy: &ai::Existing, job: &Job) -> bool {
+    match copy {
+        ai::Existing::Archive { same_name: true, .. } => true,
+        ai::Existing::Archive { app, .. } => !job.different.contains(&app.slug),
+        ai::Existing::Elsewhere { .. } => !job.second,
+    }
+}
+
+/// One app, one copy: swap the old one for the new one, or leave things as they are. When only the program inside is
+/// called the same, it may be another app, so it can also be installed beside it.
+fn ask_replace(holder: &gtk4::Box, job: Job, old: ai::Installed, same_name: bool) {
+    let swap = format!(
+        "The files in {} are swapped for the new ones, and the old copy goes to the Trash with anything saved inside that folder. Settings kept elsewhere in your home folder stay. Close the app first.",
+        tilde_path(&old.dir)
+    );
+    let (title, body) = if same_name {
+        (format!("{} is already installed", old.name), format!("Replace it with the copy from this archive? {swap}"))
+    } else {
+        (
+            format!("Is this the same app as {}?", old.name),
+            format!("{} starts a program with the same name. If this archive is a newer copy of it, replace it. {swap} If it is a different app, install it separately.", old.name),
+        )
+    };
+    let d = adw::AlertDialog::new(Some(&title), Some(&body));
+    d.set_body_use_markup(false);
+    d.add_response("cancel", "Cancel");
+    if !same_name {
+        d.add_response("separate", "Install separately");
+    }
+    d.add_response("replace", &format!("Replace {}", old.name));
+    d.set_response_appearance("replace", adw::ResponseAppearance::Destructive);
+    d.set_default_response(Some("cancel"));
+    d.set_close_response("cancel");
+    let holder2 = holder.clone();
+    d.connect_response(None, move |_, id| match id {
+        "replace" => run_install(&holder2, job.clone(), Some(old.slug.clone())),
+        // there may be other apps to ask about, or a copy installed another way: look again
+        "separate" => {
+            let mut next = job.clone();
+            next.different.push(old.slug.clone());
+            check_then_install(&holder2, next);
+        }
+        _ => {}
+    });
+    d.present(Some(holder));
+}
+
+/// The same app from another place cannot be replaced from here; a second copy is only made when asked for, and is
+/// named so the two can be told apart.
+fn ask_second_copy(holder: &gtk4::Box, job: Job, copy: &ai::Existing) {
+    let (title, how) = ai::already_installed(copy);
+    let second = format!("{} (archive)", job.name);
+    let body = format!("{how} Installing this archive would add a second copy, shown as \"{second}\" in the Start menu. The first one stays as it is.");
+    let d = adw::AlertDialog::new(Some(&title), Some(&body));
+    d.set_body_use_markup(false);
+    d.add_responses(&[("cancel", "Cancel"), ("second", "Add a second copy")]);
+    d.set_default_response(Some("cancel"));
+    d.set_close_response("cancel");
+    let holder2 = holder.clone();
+    d.connect_response(None, move |_, id| {
+        if id == "second" {
+            // the new name may itself be installed already: check again under it
+            check_then_install(&holder2, Job { name: second.clone(), second: true, ..job.clone() });
+        }
+    });
+    d.present(Some(holder));
+}
+
+fn run_install(holder: &gtk4::Box, job: Job, replacing: Option<String>) {
+    let holder = holder.clone();
+    let replaced = replacing.is_some();
+    // unpacking a big app takes a while: say so, and do not take a second one meanwhile
+    holder.set_sensitive(false);
+    let busy = gtk4::Label::new(Some(&format!("Unpacking {}…", job.name)));
+    busy.add_css_class("dim-label");
+    busy.set_margin_top(8);
+    holder.append(&busy);
+    in_background(
+        move || match replacing {
+            Some(old) => ai::replace(&job.path, &job.exec, &old, &ai::Dirs::real()),
+            None => ai::install(&job.path, &job.name, &job.exec, &ai::Dirs::real()),
+        },
+        move |r| {
+            holder.set_sensitive(true);
+            fill(&holder);
+            match r {
+                Ok(done) => {
+                    let title = if replaced { format!("{} was replaced", done.name) } else { format!("{} is installed", done.name) };
+                    let mut body = format!("{} is in the Start menu. You can remove it from this list later.", done.name);
+                    if let Some(note) = &done.note {
+                        body = format!("{body} {note}");
+                    }
+                    message(&holder, &title, &body);
+                }
+                Err(e) => message(&holder, "Couldn't install the app", &e),
+            }
+        },
+    );
 }
 
 #[cfg(test)]

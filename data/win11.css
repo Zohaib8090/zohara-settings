@@ -59,20 +59,24 @@ headerbar {
     box-shadow: 0 0 0 1px @accent_color;
 }
 
-/* ── Scrollbar lift: it grows a little while a page is being scrolled ───── */
-scrollbar.overlay-indicator > range > trough {
-    transition: background-color 220ms ease;
+/* ── Scrollbars: thin at rest, they rise under the pointer or a finger ──── */
+scrollbar.vertical.overlay-indicator > range > trough,
+scrollbar.vertical.overlay-indicator > range > trough > slider {
+    transition: min-width 160ms ease, margin 160ms ease, background-color 160ms ease;
 }
-scrollbar.overlay-indicator > range > trough > slider {
-    transition: min-width 220ms ease, background-color 220ms ease;
+/* under the mouse pointer */
+scrollbar.vertical.overlay-indicator.hovering > range > trough > slider {
+    min-width: 10px;
 }
-scrollbar.vertical.overlay-indicator.zo-scrolling > range > trough {
-    background-color: alpha(@window_fg_color, 0.08);
+/* held with a finger or the mouse: wider again, so it shows around a fingertip */
+scrollbar.vertical.overlay-indicator > range:active > trough > slider {
+    min-width: 14px;
+}
+scrollbar.vertical.overlay-indicator > range:active > trough {
+    margin-left: 0;
+    margin-right: 0;
+    background-color: alpha(@window_fg_color, 0.1);
     border-radius: 99px;
-}
-scrollbar.vertical.overlay-indicator.zo-scrolling > range > trough > slider {
-    min-width: 8px;
-    background-color: alpha(@window_fg_color, 0.55);
 }
 
 /* ── Sidebar & Profile Card ──────────────────────────────────────────────── */

@@ -1,7 +1,6 @@
 mod pages;
 mod backend;
 mod theme;
-mod scroll_lift;
 mod search;
 mod sysupdate;
 
@@ -299,7 +298,6 @@ fn build_page(index: usize) -> gtk4::Widget {
     backend::diag::set_current_page(label);
     match backend::diag::guard(label, || build_page_inner(index)) {
         Ok(w) => {
-            scroll_lift::attach(&w);
             let moved = pages::adopt_orphan_rows(&w);
             if moved > 0 {
                 log::info!("{label}: {moved} row(s) were outside a list and were moved into one");
@@ -549,7 +547,6 @@ fn build_ui(app: &adw::Application) {
         .vexpand(true)
         .child(&nav_list)
         .build();
-    scroll_lift::attach(nav_scroll.upcast_ref());
     sidebar_box.append(&nav_scroll);
     root_h_box.append(&sidebar_box);
 

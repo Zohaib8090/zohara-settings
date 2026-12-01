@@ -67,6 +67,9 @@ jobs:
       - name: Test the sleep/resume Wi-Fi hook
         run: sh tests/test-wifi-resume.sh
 
+      - name: Test the daily computer count
+        run: sh tests/active-count-test.sh
+
       - name: Check Code
         run: sudo -u builder env CARGO_TARGET_DIR=/home/builder/target cargo check --release
 

@@ -216,6 +216,12 @@ package() {
   install -Dm644 "$startdir/data/zohara-privacy-indicator.desktop" \
     "$pkgdir/etc/xdg/autostart/zohara-privacy-indicator.desktop"
 
+  # How many computers use Zohara OS: at most one download a day of a fixed file, no personal data (docs/ACTIVE-COUNT.md).
+  install -Dm755 "$startdir/data/zohara-active-count" "$pkgdir/usr/lib/zohara/zohara-active-count"
+  install -Dm644 "$startdir/data/zohara-active-count.service" "$pkgdir/usr/lib/systemd/system/zohara-active-count.service"
+  install -Dm644 "$startdir/data/zohara-active-count.timer" "$pkgdir/usr/lib/systemd/system/zohara-active-count.timer"
+  install -Dm644 "$startdir/docs/ACTIVE-COUNT.md" "$pkgdir/usr/share/doc/zohara-settings/ACTIVE-COUNT.md"
+
   # License
   if [ -f "$startdir/LICENSE" ]; then
     install -Dm644 "$startdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

@@ -8,6 +8,12 @@ post_install() {
     # Android apps (Waydroid): the build-marker fix runs before each container start; ARM support only when turned on in Settings
     /usr/lib/zohara/zohara-faillock-install apply >/dev/null 2>&1 || true
     systemctl enable zohara-waydroid-fix.service zohara-waydroid-arm.service >/dev/null 2>&1 || true
+    # how many computers use Zohara OS (docs/ACTIVE-COUNT.md); on a running system it starts without a restart
+    systemctl enable zohara-active-count.timer >/dev/null 2>&1 || true
+    if [ -d /run/systemd/system ] && [ ! -e /run/archiso ]; then
+        systemctl daemon-reload >/dev/null 2>&1 || true
+        systemctl start zohara-active-count.timer >/dev/null 2>&1 || true
+    fi
     fix_localtime
     fix_pacman_timeout
     fix_boot_theme

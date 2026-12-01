@@ -1,0 +1,72 @@
+#!/bin/sh
+# Counts this computer as one that uses Zohara OS. What this does, and what it does not, is described for everyone in
+# /usr/share/doc/zohara-settings/ACTIVE-COUNT.md.
+#
+# At most once a day it downloads a tiny file with a fixed name from Zohara's public releases on GitHub, and once more
+# for the first time in a week, in a month and ever. GitHub counts how often each file was downloaded; that number is
+# all that Zohara learns. Nothing about the computer or the person is sent: no identifier, name, place, hardware or
+# list of programs. The only thing remembered, here on this computer, is the day it was last counted.
+#
+# The three variables below exist so that the script can be tried against a test server.
+BASE=${ZOHARA_COUNT_URL:-https://github.com/Zohaib8090/zohara-packages/releases/download/countme}
+CHANNEL_FILE=${ZOHARA_CHANNEL_FILE:-/etc/zohara/channel}
+STATE=${STATE_DIRECTORY:-/var/lib/zohara-active-count}/last
+
+channel=$(head -n 1 "$CHANNEL_FILE" 2>/dev/null)
+case $channel in
+    stable | beta | alpha) ;;
+    *) channel=stable ;;
+esac
+
+today=$(date -u +%Y-%m-%d)
+week=$(date -u +%G-%V)
+month=$(date -u +%Y-%m)
+
+first='' last_day='' last_week='' last_month=''
+if [ -f "$STATE" ]; then
+    while read -r what value; do
+        case $what in
+            first) first=$value ;;
+            day) last_day=$value ;;
+            week) last_week=$value ;;
+            month) last_month=$value ;;
+        esac
+    done <"$STATE"
+fi
+
+remember() {
+    printf 'first %s\nday %s\nweek %s\nmonth %s\n' "$first" "$last_day" "$last_week" "$last_month" >"$STATE.new" &&
+        mv "$STATE.new" "$STATE"
+}
+
+# one download of one file; nothing is kept of the answer
+count() {
+    curl --fail --silent --location --max-time 60 --user-agent zohara-count --output /dev/null "$BASE/$1-$channel"
+}
+
+# A later period than the one last counted (a clock that was set back does not count again).
+later() {
+    [ -z "$2" ] || [ "$1" \> "$2" ]
+}
+
+# Without a network nothing is remembered, and the next run tries again.
+if later "$today" "$last_day"; then
+    count day || exit 0
+    last_day=$today
+    remember || exit 1
+fi
+if later "$week" "$last_week"; then
+    count week || exit 0
+    last_week=$week
+    remember || exit 1
+fi
+if later "$month" "$last_month"; then
+    count month || exit 0
+    last_month=$month
+    remember || exit 1
+fi
+if [ -z "$first" ]; then
+    count first || exit 0
+    first=$today
+    remember || exit 1
+fi

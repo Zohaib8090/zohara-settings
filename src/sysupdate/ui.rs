@@ -381,7 +381,8 @@ fn render(page: &Rc<Page>) {
         let g = adw::PreferencesGroup::new();
         g.set_title("System");
         let ex = adw::ExpanderRow::new();
-        ex.set_title(&format!("System updates ({} packages)", set.system.len()));
+        let n = set.system.len() - set.apps_along.len();
+        ex.set_title(&format!("System updates ({n} package{})", if n == 1 { "" } else { "s" }));
         ex.set_subtitle(if set.system_needs_restart() { "Updated together to keep everything working. Needs a restart." } else { "Updated together to keep everything working" });
         let check = gtk4::CheckButton::new();
         check.set_active(true);
@@ -392,13 +393,29 @@ fn render(page: &Rc<Page>) {
             update_summary(&p);
         });
         ex.add_prefix(&check);
-        for u in &set.system {
+        for u in set.system.iter().filter(|u| !set.apps_along.contains(&u.name)) {
             let r = adw::ActionRow::new();
             r.set_title(&glib::markup_escape_text(&u.name));
             r.set_subtitle(&glib::markup_escape_text(&format!("{} → {}", u.old, u.new)));
             ex.add_row(&r);
         }
         g.add(&ex);
+        let note = |title: String, sub: &str| {
+            let r = adw::ActionRow::new();
+            r.set_title(&glib::markup_escape_text(&title));
+            r.set_subtitle(&glib::markup_escape_text(sub));
+            r.add_prefix(&gtk4::Image::from_icon_name("dialog-information-symbolic"));
+            g.add(&r);
+        };
+        match set.apps_along.len() {
+            0 => {}
+            1 => note("1 installed app is updated too".into(), "So that it keeps working with the new system."),
+            n => note(format!("{n} installed apps are updated too"), "So that they keep working with the new system."),
+        }
+        if !set.forced.is_empty() {
+            let why = if set.forced.len() == 1 { "The system update cannot be installed without updating this app." } else { "The system update cannot be installed without updating these apps." };
+            note(format!("Also updating: {}", set.forced.join(", ")), why);
+        }
         page.groups.append(&g);
     }
 
@@ -637,6 +654,7 @@ fn run_job(page: &Rc<Page>, parent: &gtk4::Widget, title: &str, work: impl FnOnc
 
 fn install(page: &Rc<Page>, from: &gtk4::Widget, system: bool, zohara: Vec<String>) {
     let pending = !page.set.borrow().system.is_empty();
+    let left_to_store = page.set.borrow().left_to_store.clone();
     if page.busy.get() {
         return;
     }
@@ -647,7 +665,7 @@ fn install(page: &Rc<Page>, from: &gtk4::Widget, system: bool, zohara: Vec<Strin
     }
     let go = {
         let (page, from) = (page.clone(), from.clone());
-        move |x11_agreed: bool| run_job(&page, &from, "Updating", move |tx| updates::apply(system, pending, &zohara, x11_agreed, tx))
+        move |x11_agreed: bool| run_job(&page, &from, "Updating", move |tx| updates::apply(system, pending, &zohara, x11_agreed, &left_to_store, tx))
     };
     if !(system && gate == Gate::Warn) {
         go(false);

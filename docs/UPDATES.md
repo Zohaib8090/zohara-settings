@@ -7,11 +7,14 @@ that share no code and can be used one without the other. This page describes Se
 
 | Program | Updates | Engine |
 |---|---|---|
-| **Settings > Zohara Update** | everything that comes from pacman: the system, the kernel, Zohara's own programs (Settings, the Store, ...) and apps installed from the Arch repositories (Firefox, VLC ...) | `src/sysupdate/` |
-| **Zohara Store > Updates** | apps installed from Flathub (Flatpak), and going back to an earlier version of one; also *checks* (and updates on request) packages built from the AUR and AppImages installed through the Store | `zohara-store-rs/src/updates.rs`, `community_updates.rs` (in the `zohara` repo) |
+| **Settings > Zohara Update** | the system: the kernel, Zohara's own programs, the apps Zohara ships, and (counted, not listed) the person's apps from the official Arch repositories | `src/sysupdate/` |
+| **Zohara Store > Updates** | apps: the person's apps from Chaotic-AUR, Flathub, the AUR and AppImages | `zohara-store-rs/src/` (in the `zohara` repo) |
 
-Why pacman apps go with the system: on Arch, updating one package without the rest can break programs, so every pacman
-update is a full, pinned system update.
+Owner's rule since 2026-12-03 (full table: `docs/APP-UPDATES.md` in the `zohara` repo; code: `src/sysupdate/ownership.rs`):
+a Chaotic-AUR app the person installed is left out of the system update (`--ignore`) and not listed; a shipped app is
+the system's until it is removed once; if the upgrade cannot be installed without a Store app, that app is taken along
+and named. Official-repository apps are built for the approved day, so they move with the system. The shipped list is
+`data/shipped-packages.txt`, a copy of the ISO's `packages.x86_64`.
 
 ## What the page does
 

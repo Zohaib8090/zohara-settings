@@ -129,6 +129,7 @@ package() {
   # The lock screen must not lock the account out when it wakes from sleep (see the comments inside the file).
   install -Dm644 "$startdir/data/pam-kde" "$pkgdir/etc/pam.d/kde"
   install -Dm644 "$startdir/data/zohara-wallet-default.desktop" "$pkgdir/etc/xdg/autostart/zohara-wallet-default.desktop"
+  install -Dm644 "$startdir/data/zohara-wallet-check.desktop" "$pkgdir/etc/xdg/autostart/zohara-wallet-check.desktop"
 
   # The terminal banner logo (copied over the ISO's old one by the install hook on machines installed earlier).
   install -Dm644 "$startdir/data/zohara-logo.txt" "$pkgdir/usr/share/zohara/zohara-logo.txt"

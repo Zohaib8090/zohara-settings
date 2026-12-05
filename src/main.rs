@@ -110,9 +110,13 @@ fn main() -> glib::ExitCode {
             }
         }
     }
-    // KDE Wallet starts off (autostart, once).
+    // KDE Wallet is off in the live session only (autostart).
     if args.iter().any(|a| a == "--wallet-default") {
         std::process::exit(backend::wallet::apply_default());
+    }
+    // Did KDE Wallet unlock at sign-in? (autostart)
+    if args.iter().any(|a| a == "--wallet-check") {
+        std::process::exit(backend::wallet::check_after_sign_in());
     }
     // The Zohara logo on the start button (autostart, once).
     if args.iter().any(|a| a == "--branding") {

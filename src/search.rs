@@ -306,6 +306,8 @@ pub static ENTRIES: &[Entry] = &[
     e!("Zohara OS version", "About", "operating system release number build"),
     e!("Add a startup app", "Apps", "autostart run at sign in login boot add remove delete start"),
     e!("Save passwords with KDE Wallet", "Privacy & security", "kwallet wallet popup brave passwords keyring"),
+    e!("KDE Wallet password", "Privacy & security", "kwallet change unlock sign in login keyring claude logged out"),
+    e!("Forgot the wallet password?", "Privacy & security", "kwallet reset new wallet keyring"),
     e!("Require password after sleep", "Accounts", "lock wake"),
     e!("Sign in automatically", "Accounts", "autologin login"),
     e!("Add a user", "Accounts", "new account"),

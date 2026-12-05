@@ -154,6 +154,18 @@ const NEW_PASSWORDLESS_SCRIPT: &str = "useradd -m -c \"$1\" -- \"$2\" && passwd 
 fn change_password_dialog(w: &gtk4::Widget, user: &str) {
     let d = adw::AlertDialog::new(Some("Change password"), Some(&format!("Set a new password for {user}.")));
     let (b, p1, p2) = password_entries();
+    // Your own password and a wallet in use: ask what happens to the wallet's password.
+    let mine = user == std::env::var("USER").unwrap_or_default();
+    let wallet_choice = (mine && crate::backend::wallet::is_enabled() && crate::backend::wallet::exists()).then(|| {
+        let same = gtk4::CheckButton::with_label("Change the KDE Wallet password too (recommended)");
+        let keep = gtk4::CheckButton::with_label("Keep the wallet password as it is");
+        keep.set_group(Some(&same));
+        same.set_active(true);
+        same.set_margin_top(8);
+        b.append(&same);
+        b.append(&keep);
+        same
+    });
     d.set_extra_child(Some(&b));
     d.add_responses(&[("cancel", "Cancel"), ("save", "Change password")]);
     d.set_response_appearance("save", adw::ResponseAppearance::Suggested);
@@ -169,10 +181,19 @@ fn change_password_dialog(w: &gtk4::Widget, user: &str) {
             return;
         }
         let (user, w3) = (user.clone(), w2.clone());
+        let too = wallet_choice.as_ref().map(|c| c.is_active());
         in_background(
             move || pkexec_sh("chpasswd", &[], Some(format!("{user}:{a}\n"))),
             move |res| match res {
-                Ok(()) => message(&w3, "Password changed", "Use your new password the next time you sign in."),
+                Ok(()) => match too {
+                    Some(true) => crate::pages::privacy::wallet_change_dialog(&w3, "your new sign-in password"),
+                    Some(false) => {
+                        crate::backend::wallet::set_reminder(false);
+                        message(&w3, "Password changed", "Use your new password the next time you sign in. The wallet keeps its own password and asks for it. You can change that in Privacy & security.");
+                    }
+                    None if mine => message(&w3, "Password changed", "Use your new password the next time you sign in."),
+                    None => message(&w3, "Password changed", "The new password works at the next sign-in. That person's KDE Wallet keeps its old password."),
+                },
                 Err(e) => message(&w3, "Password not changed", &e),
             },
         );

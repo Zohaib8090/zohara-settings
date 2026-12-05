@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Zohara wallet check
+Exec=zohara-settings --wallet-check
+NoDisplay=true
+X-KDE-autostart-phase=2

@@ -278,7 +278,7 @@ static PAGES: &[PageDef] = &[
 ];
 
 /// The order the sidebar rows are added in, as `PAGES` indices (rows keep their index as their name, so moving a row
-/// here changes nothing else): Network & internet above Bluetooth & devices, Zohara's own pages near the end, then
+/// here changes nothing else): Network & internet above Bluetooth & devices, Zohara's own pages after Privacy & security, then
 /// About and Troubleshoot.
 fn sidebar_order() -> Vec<usize> {
     let zohara_group = ["Zohara Update", "Zohara Link", "Zohara Agent"];
@@ -464,20 +464,11 @@ fn build_ui(app: &adw::Application) {
     nav_list.set_css_classes(&["win11-nav-list"]);
     nav_list.set_selection_mode(gtk4::SelectionMode::Single);
 
-    // Home..Privacy is the main settings list. Zohara's own pages (Zohara Update, Zohara Link, Zohara Agent) sit together under a
-    // "Zohara" heading with a divider, and About and Troubleshoot close the list under another divider.
+    // One list: Home..Privacy, then Zohara Update, Zohara Link and Zohara Agent as ordinary rows (they are part of the operating
+    // system, not a separate "Zohara" section), and About and Troubleshoot closing the list under a divider.
     nav_list.set_header_func(|row, _before| {
         let label = row.widget_name().parse::<usize>().ok().and_then(|i| PAGES.get(i)).map(|p| p.label).unwrap_or("");
         match label {
-            "Zohara Update" => {
-                let h = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-                let sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
-                sep.set_css_classes(&["win11-nav-separator"]);
-                h.append(&sep);
-                let cap = gtk4::Label::builder().label("Zohara").halign(gtk4::Align::Start).css_classes(vec!["win11-nav-group".to_string()]).build();
-                h.append(&cap);
-                row.set_header(Some(&h));
-            }
             "About" => {
                 let sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
                 sep.set_css_classes(&["win11-nav-separator"]);

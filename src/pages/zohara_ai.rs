@@ -23,6 +23,7 @@ struct Ui {
     action_btn: gtk4::Button,
     details: gtk4::Box,
     version_row: adw::ActionRow,
+    update_btn: gtk4::Button,
 }
 
 fn message(w: &impl IsA<gtk4::Widget>, title: &str, body: &str) {
@@ -34,12 +35,12 @@ fn message(w: &impl IsA<gtk4::Widget>, title: &str, body: &str) {
 fn refresh(ui: &Rc<Ui>) {
     let ui2 = ui.clone();
     in_background(
-        || (ai::installed(), ai::version()),
-        move |(installed, version)| render(&ui2, installed, version),
+        || (ai::installed(), ai::version(), ai::update_available()),
+        move |(installed, version, available)| render(&ui2, installed, version, available),
     );
 }
 
-fn render(ui: &Rc<Ui>, installed: bool, version: Option<String>) {
+fn render(ui: &Rc<Ui>, installed: bool, version: Option<String>, available: Option<String>) {
     ui.action_btn.set_sensitive(true);
     ui.details.set_visible(installed);
     ui.action_btn.set_visible(!installed);
@@ -47,7 +48,18 @@ fn render(ui: &Rc<Ui>, installed: bool, version: Option<String>) {
         ui.status_row.set_title("Zohara Agent is installed");
         ui.status_row.set_subtitle("Open it from here, from the application menu, or press Ctrl+Super+C for the quick window.");
         ui.status_icon.set_icon_name(Some("object-select-symbolic"));
-        ui.version_row.set_subtitle(version.as_deref().unwrap_or("Unknown"));
+        let shown = version.as_deref().unwrap_or("Unknown");
+        match &available {
+            Some(newer) => ui.version_row.set_subtitle(&format!("{shown} (version {newer} is available)")),
+            None => ui.version_row.set_subtitle(shown),
+        }
+        ui.update_btn.set_sensitive(true);
+        ui.update_btn.set_label(if available.is_some() { "Update" } else { "Check for update" });
+        if available.is_some() {
+            ui.update_btn.add_css_class("suggested-action");
+        } else {
+            ui.update_btn.remove_css_class("suggested-action");
+        }
     } else {
         ui.status_row.set_title("Zohara Agent is not installed");
         ui.status_row.set_subtitle("The AI built into Zohara OS: chat, projects, scheduled tasks, and it can control the computer when you allow it.");
@@ -105,6 +117,9 @@ pub fn build() -> gtk4::Widget {
     version_row.set_subtitle("…");
     version_row.set_subtitle_selectable(true);
     version_row.add_prefix(&gtk4::Image::from_icon_name("help-about-symbolic"));
+    let update_btn = gtk4::Button::with_label("Check for update");
+    update_btn.set_valign(gtk4::Align::Center);
+    version_row.add_suffix(&update_btn);
     group.add(&version_row);
 
     let remove_row = adw::ActionRow::new();
@@ -122,7 +137,7 @@ pub fn build() -> gtk4::Widget {
 
     scroll.set_child(Some(&root));
 
-    let ui = Rc::new(Ui { page: root.downgrade(), status_row, status_icon, action_btn: action_btn.clone(), details, version_row });
+    let ui = Rc::new(Ui { page: root.downgrade(), status_row, status_icon, action_btn: action_btn.clone(), details, version_row, update_btn: update_btn.clone() });
 
     {
         let ui = ui.clone();
@@ -134,6 +149,30 @@ pub fn build() -> gtk4::Widget {
             in_background(ai::install, move |res| {
                 if let Err(e) = res {
                     message(&b, "Zohara Agent could not be installed", &e);
+                }
+                refresh(&ui);
+            });
+        });
+    }
+    {
+        let ui = ui.clone();
+        update_btn.connect_clicked(move |b| {
+            b.set_sensitive(false);
+            b.set_label("Updating…");
+            let ui = ui.clone();
+            let anchor = b.clone();
+            // Only Zohara Agent is updated here; the rest of the system is updated under Zohara Update.
+            in_background(ai::update, move |res| {
+                match res {
+                    Ok((before, after)) if before != after => {
+                        message(&anchor, "Zohara Agent was updated", &format!("Now on version {}.", after.as_deref().unwrap_or("unknown")));
+                    }
+                    Ok(_) => message(
+                        &anchor,
+                        "Zohara Agent is up to date",
+                        "This is the newest version your package lists know about. To look for newer ones, use Zohara Update.",
+                    ),
+                    Err(e) => message(&anchor, "Zohara Agent could not be updated", &e),
                 }
                 refresh(&ui);
             });

@@ -158,7 +158,7 @@ pub fn build() -> gtk4::Widget {
     upd_icon.set_css_classes(&["accent-cyan"]);
     let upd_texts = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
     let upd_title = gtk4::Label::builder()
-        .label("Zohara Update")
+        .label("Update")
         .halign(gtk4::Align::Start)
         .css_classes(vec!["win11-badge-title".to_string()])
         .build();

@@ -107,6 +107,12 @@ package() {
   # autostart that points the start menu at it once.
   install -Dm644 "$startdir/data/icons/scalable/apps/zohara-start.svg" \
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/zohara-start.svg"
+  # The Zohara Link and Zohara Agent icons for the sidebar and the page titles. Own names, so they never clash with the files
+  # the zohara-link and zohara-agent packages install.
+  for n in agent link; do
+    install -Dm644 "$startdir/data/icons/scalable/apps/zohara-settings-$n.svg" \
+      "$pkgdir/usr/share/icons/hicolor/scalable/apps/zohara-settings-$n.svg"
+  done
   install -Dm644 "$startdir/data/zohara-branding.desktop" "$pkgdir/etc/xdg/autostart/zohara-branding.desktop"
   # the round-button window decoration
   (cd "$startdir/data/kwin/decorations/kwin4_decoration_qml_zohara" && find . -type f -print0) | while IFS= read -r -d '' f; do

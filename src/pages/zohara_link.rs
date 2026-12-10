@@ -475,6 +475,16 @@ fn rebuild_devices(ui: &Rc<Ui>, devices: &[zl::Device]) {
     }
 }
 
+/// The page title with the app's own icon in front of it.
+fn titled_with_icon(title: &gtk4::Label, icon: &str) -> gtk4::Box {
+    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+    let img = gtk4::Image::from_icon_name(icon);
+    img.set_pixel_size(36);
+    row.append(&img);
+    row.append(title);
+    row
+}
+
 pub fn build() -> gtk4::Widget {
     let scroll = gtk4::ScrolledWindow::builder()
         .hscrollbar_policy(gtk4::PolicyType::Never)
@@ -492,7 +502,7 @@ pub fn build() -> gtk4::Widget {
         .halign(gtk4::Align::Start)
         .css_classes(vec!["win11-page-title".to_string()])
         .build();
-    root.append(&title);
+    root.append(&titled_with_icon(&title, "zohara-settings-link"));
 
     // Status, with the button that sets it up or turns it on.
     let status_group = adw::PreferencesGroup::new();

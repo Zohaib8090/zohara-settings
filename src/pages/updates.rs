@@ -89,7 +89,7 @@ pub fn build() -> gtk4::Widget {
 
     // ── Page Title ──────────────────────────────────────────────────────────
     let title_lbl = gtk4::Label::builder()
-        .label("Zohara Update")
+        .label("Update")
         .halign(gtk4::Align::Start)
         .css_classes(vec!["win11-page-title".to_string()])
         .build();

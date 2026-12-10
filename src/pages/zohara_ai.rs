@@ -80,7 +80,13 @@ pub fn build() -> gtk4::Widget {
     root.set_margin_top(20);
     root.set_margin_bottom(32);
 
-    root.append(&gtk4::Label::builder().label("Zohara Agent").halign(gtk4::Align::Start).css_classes(vec!["win11-page-title".to_string()]).build());
+    let title = gtk4::Label::builder().label("Zohara Agent").halign(gtk4::Align::Start).css_classes(vec!["win11-page-title".to_string()]).build();
+    let title_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+    let title_icon = gtk4::Image::from_icon_name("zohara-settings-agent");
+    title_icon.set_pixel_size(36);
+    title_row.append(&title_icon);
+    title_row.append(&title);
+    root.append(&title_row);
 
     let status_group = adw::PreferencesGroup::new();
     let status_row = adw::ActionRow::new();

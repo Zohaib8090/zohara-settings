@@ -78,6 +78,33 @@ pub fn in_list(row: &impl gtk4::prelude::IsA<gtk4::Widget>) -> gtk4::ListBox {
 /// pickers, the Wi-Fi expander and others were all like that. This walks a freshly built page and moves every such
 /// row into a list, keeping consecutive rows together in one list so they still look like one card. Rows that already
 /// sit in a list (every `PreferencesGroup`, `in_list`) are left alone. Returns how many rows it had to move.
+/// A label that cannot wrap or shorten itself makes the whole page at least as wide as its text, so on a narrow window the
+/// page ran past the edge of the window. This walks a freshly built page and lets every such label wrap (labels that
+/// already wrap or end in "..." are left alone). At the normal window width nothing changes: a label only wraps when it
+/// has less room than its text needs. Returns how many labels were changed.
+pub fn let_labels_wrap(root: &gtk4::Widget) -> usize {
+    use gtk4::prelude::*;
+    let mut changed = 0;
+    let mut stack = vec![root.clone()];
+    while let Some(w) = stack.pop() {
+        if let Some(l) = w.downcast_ref::<gtk4::Label>() {
+            // a button's own caption stays on one line ("Update all" must not break into "Upd-ate all")
+            let in_button = l.parent().map(|p| p.is::<gtk4::Button>()).unwrap_or(false);
+            if !in_button && !l.wraps() && l.ellipsize() == gtk4::pango::EllipsizeMode::None && !l.is_single_line_mode() && l.text().len() > 1 {
+                l.set_wrap(true);
+                l.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+                changed += 1;
+            }
+        }
+        let mut c = w.first_child();
+        while let Some(child) = c {
+            c = child.next_sibling();
+            stack.push(child);
+        }
+    }
+    changed
+}
+
 pub fn adopt_orphan_rows(root: &gtk4::Widget) -> usize {
     use gtk4::prelude::*;
     let is_orphan = |w: &gtk4::Widget| w.is::<gtk4::ListBoxRow>() && w.ancestor(gtk4::ListBox::static_type()).is_none();

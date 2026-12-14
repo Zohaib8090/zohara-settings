@@ -24,9 +24,16 @@ pub fn build() -> gtk4::Widget {
     root_box.append(&title_lbl);
 
     // ── Hero Banner Card ──────────────────────────────────────────────────────
-    let hero_card = gtk4::Box::new(gtk4::Orientation::Horizontal, 18);
+    // A wrapping row: on a narrow window the status badges drop below the device name instead of being cut off at the edge.
+    let hero_card = gtk4::FlowBox::new();
     hero_card.set_css_classes(&["win11-hero-card"]);
+    hero_card.set_selection_mode(gtk4::SelectionMode::None);
+    hero_card.set_min_children_per_line(1);
+    hero_card.set_max_children_per_line(2);
+    hero_card.set_column_spacing(28);
+    hero_card.set_row_spacing(14);
     hero_card.set_margin_bottom(6);
+    let hero_left = gtk4::Box::new(gtk4::Orientation::Horizontal, 18);
 
     // Device Thumbnail / Wallpaper preview
     let thumb_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
@@ -36,7 +43,7 @@ pub fn build() -> gtk4::Widget {
     thumb_icon.set_valign(gtk4::Align::Center);
     thumb_icon.set_halign(gtk4::Align::Center);
     thumb_box.append(&thumb_icon);
-    hero_card.append(&thumb_box);
+    hero_left.append(&thumb_box);
 
     // Device info (Hostname + Model + Rename)
     let info_box = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
@@ -97,12 +104,10 @@ pub fn build() -> gtk4::Widget {
     info_box.append(&host_lbl);
     info_box.append(&model_lbl);
     info_box.append(&rename_btn);
-    hero_card.append(&info_box);
+    hero_left.append(&info_box);
 
-    // Spacer
-    let spacer = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-    spacer.set_hexpand(true);
-    hero_card.append(&spacer);
+    hero_left.set_hexpand(true);
+    hero_card.append(&hero_left);
 
     // Right Status Badges (Wi-Fi status + Update status)
     let badges_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 28);
@@ -177,11 +182,14 @@ pub fn build() -> gtk4::Widget {
     root_box.append(&hero_card);
 
     // ── 2-Column Dashboard Grid ───────────────────────────────────────────────
-    let grid = gtk4::Grid::builder()
-        .column_spacing(16)
-        .row_spacing(16)
-        .column_homogeneous(true)
-        .build();
+    // Two cards per row when there is room, one per row when the window is narrow.
+    let grid = gtk4::FlowBox::new();
+    grid.set_selection_mode(gtk4::SelectionMode::None);
+    grid.set_homogeneous(true);
+    grid.set_min_children_per_line(1);
+    grid.set_max_children_per_line(2);
+    grid.set_column_spacing(16);
+    grid.set_row_spacing(16);
 
     // 1. Card: Recommended Settings
     let rec_card = build_card("Recommended settings", "Recent and commonly used settings");
@@ -190,7 +198,7 @@ pub fn build() -> gtk4::Widget {
     rec_rows.append(&build_nav_row("Sound", "Volume levels, output, sound devices", "audio-volume-high-symbolic", "Sound"));
     rec_rows.append(&build_nav_row("Power & battery", "Energy saver, power mode, sleep", "battery-level-80-symbolic", "Power & battery"));
     rec_card.append(&rec_rows);
-    grid.attach(&rec_card, 0, 0, 1, 1);
+    grid.append(&rec_card);
 
     // 2. Card: Storage & System Health
     // The previous build hardcoded "124 GB used / 376 GB free" and a 0.38
@@ -228,7 +236,7 @@ pub fn build() -> gtk4::Widget {
     storage_inner.append(&storage_bar);
     storage_inner.append(&build_nav_row("Storage space", "Drives, temporary files, cleanup rules", "drive-harddisk-symbolic", "Storage"));
     storage_card.append(&storage_inner);
-    grid.attach(&storage_card, 1, 0, 1, 1);
+    grid.append(&storage_card);
 
     // Async storage query. statvfs(2) via nix would be ideal but we don't
     // want to add a sys dep; the libc call through std::os::unix::fs::Metadata
@@ -353,7 +361,7 @@ pub fn build() -> gtk4::Widget {
     theme_inner.append(&mode_row);
 
     theme_card.append(&theme_inner);
-    grid.attach(&theme_card, 0, 1, 1, 1);
+    grid.append(&theme_card);
 
     // 4. Card: Bluetooth devices
     let bt_card = build_card("Bluetooth devices", "Manage, add, and remove wireless devices");
@@ -375,6 +383,8 @@ pub fn build() -> gtk4::Widget {
         .label(&format!("Discoverable as \"{}\"", hostname))
         .halign(gtk4::Align::Start)
         .css_classes(vec!["win11-row-sub".to_string()])
+        .wrap(true)
+        .xalign(0.0)
         .build();
     bt_texts.append(&bt_title);
     bt_texts.append(&bt_sub);
@@ -411,7 +421,7 @@ pub fn build() -> gtk4::Widget {
 
     bt_inner.append(&actions_row);
     bt_card.append(&bt_inner);
-    grid.attach(&bt_card, 1, 1, 1, 1);
+    grid.append(&bt_card);
 
     root_box.append(&grid);
     scroll.set_child(Some(&root_box));
@@ -431,6 +441,8 @@ fn build_card(title: &str, subtitle: &str) -> gtk4::Box {
         .label(subtitle)
         .halign(gtk4::Align::Start)
         .css_classes(vec!["win11-card-sub".to_string()])
+        .wrap(true)
+        .xalign(0.0)
         .build();
 
     card.append(&head);
@@ -464,6 +476,8 @@ fn build_nav_row(title: &str, subtitle: &str, icon_name: &str, target: &'static 
         .label(subtitle)
         .halign(gtk4::Align::Start)
         .css_classes(vec!["win11-row-sub".to_string()])
+        .wrap(true)
+        .xalign(0.0)
         .build();
     texts.append(&title_lbl);
     texts.append(&sub_lbl);

@@ -308,6 +308,7 @@ fn build_page(index: usize) -> gtk4::Widget {
     backend::diag::set_current_page(label);
     match backend::diag::guard(label, || build_page_inner(index)) {
         Ok(w) => {
+            pages::let_labels_wrap(&w);
             let moved = pages::adopt_orphan_rows(&w);
             if moved > 0 {
                 log::info!("{label}: {moved} row(s) were outside a list and were moved into one");

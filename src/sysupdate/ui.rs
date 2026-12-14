@@ -115,7 +115,15 @@ pub fn build_content(scroll_to_end: impl Fn() + 'static) -> gtk4::Widget {
     status_sub.set_wrap(true);
     status_sub.add_css_class("dim-label");
     card_in.append(&status_sub);
-    let buttons = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    // A wrapping row: on a narrow window the second button drops below the first instead of running past the edge.
+    let buttons = gtk4::FlowBox::new();
+    buttons.set_selection_mode(gtk4::SelectionMode::None);
+    buttons.set_min_children_per_line(1);
+    buttons.set_max_children_per_line(2);
+    buttons.set_column_spacing(8);
+    buttons.set_row_spacing(8);
+    buttons.set_homogeneous(false);
+    buttons.set_halign(gtk4::Align::Start);
     buttons.set_margin_top(6);
     let update_all = gtk4::Button::with_label("Update all");
     update_all.add_css_class("suggested-action");

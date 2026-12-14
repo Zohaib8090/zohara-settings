@@ -384,6 +384,7 @@ pub fn build() -> gtk4::Widget {
         .halign(gtk4::Align::Start)
         .css_classes(vec!["win11-row-sub".to_string()])
         .wrap(true)
+        .max_width_chars(34)
         .xalign(0.0)
         .build();
     bt_texts.append(&bt_title);
@@ -442,6 +443,7 @@ fn build_card(title: &str, subtitle: &str) -> gtk4::Box {
         .halign(gtk4::Align::Start)
         .css_classes(vec!["win11-card-sub".to_string()])
         .wrap(true)
+        .max_width_chars(34)
         .xalign(0.0)
         .build();
 
@@ -477,6 +479,7 @@ fn build_nav_row(title: &str, subtitle: &str, icon_name: &str, target: &'static 
         .halign(gtk4::Align::Start)
         .css_classes(vec!["win11-row-sub".to_string()])
         .wrap(true)
+        .max_width_chars(34)
         .xalign(0.0)
         .build();
     texts.append(&title_lbl);

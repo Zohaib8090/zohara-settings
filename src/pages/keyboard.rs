@@ -177,10 +177,19 @@ fn build_layouts_group() -> adw::PreferencesGroup {
     let add_btn = gtk4::Button::with_label("Add");
     add_btn.set_valign(gtk4::Align::Center);
 
-    let add_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    // A wrapping row under the heading, not a header suffix (which pushed the page past a narrow window's edge).
+    let add_box = gtk4::FlowBox::new();
+    add_box.set_selection_mode(gtk4::SelectionMode::None);
+    add_box.set_min_children_per_line(1);
+    add_box.set_max_children_per_line(2);
+    add_box.set_column_spacing(8);
+    add_box.set_row_spacing(8);
+    add_box.set_homogeneous(false);
+    add_box.set_halign(gtk4::Align::Start);
+    add_box.set_margin_bottom(8);
     add_box.append(&picker);
     add_box.append(&add_btn);
-    group.set_header_suffix(Some(&add_box));
+    group.add(&add_box);
 
     if names.is_empty() {
         add_box.set_sensitive(false);

@@ -593,8 +593,11 @@ fn installed_group(page: &gtk4::Box) -> adw::PreferencesGroup {
     g.set_description(Some("Finding your apps…"));
     // Scoped on purpose: this box only searches the apps below, not the settings (that is the box at the top of the window).
     let search = gtk4::SearchEntry::builder().placeholder_text("Search installed apps").tooltip_text("Searches only the apps in this list").build();
-    search.set_valign(gtk4::Align::Center);
-    g.set_header_suffix(Some(&search));
+    // Not a header suffix: a search box beside the description is wider than a narrow window has room for, and pushed the
+    // whole page past its edge. It sits under the description instead and takes the width there is.
+    search.set_hexpand(true);
+    search.set_margin_bottom(8);
+    g.add(&search);
 
     // Where an app came from, and whether parts of the desktop are shown.
     // Two lines: chips and the switch side by side were wider than the default window, which pushed the whole page

@@ -604,7 +604,15 @@ fn installed_group(page: &gtk4::Box) -> adw::PreferencesGroup {
     // (and its scrollbar) off the right edge.
     let bar = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
     bar.set_margin_bottom(8);
-    let chips_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    // A wrapping row: six chips side by side needed about 510 px, which pushed the page past a narrow window's edge.
+    let chips_box = gtk4::FlowBox::new();
+    chips_box.set_selection_mode(gtk4::SelectionMode::None);
+    chips_box.set_min_children_per_line(1);
+    chips_box.set_max_children_per_line(6);
+    chips_box.set_column_spacing(6);
+    chips_box.set_row_spacing(6);
+    chips_box.set_homogeneous(false);
+    chips_box.set_halign(gtk4::Align::Start);
     let mut chips: Vec<(Chip, gtk4::ToggleButton)> = Vec::new();
     for (chip, label, tip) in [
         (Chip::All, "All", "Every app"),

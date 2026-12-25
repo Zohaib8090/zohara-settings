@@ -235,11 +235,20 @@ pub fn build() -> gtk4::Widget {
     lighting_row.connect_activated(super::lighting::open);
     system_box.append(&super::in_list(&lighting_row));
 
-    // 4a. Desktop: only when there is more than Plasma to choose
-    if crate::backend::desktop_session::offered() {
-        let desktop_row = build_action_row("Desktop", "Plasma, or Zohara's own desktop (experimental)", "preferences-desktop-symbolic");
-        desktop_row.connect_activated(super::desktop_session::open);
-        windows_box.append(&super::in_list(&desktop_row));
+    // 4a. Desktop: only when there is more than Plasma to choose or install; looked at again each time the page is shown, as
+    // the update channel may have been changed since
+    let desktop_row = build_action_row("Desktop", "Plasma, or Zohara's own desktop (experimental)", "preferences-desktop-symbolic");
+    desktop_row.connect_activated(super::desktop_session::open);
+    let desktop_list = super::in_list(&desktop_row);
+    desktop_list.set_visible(crate::backend::desktop_session::offered());
+    windows_box.append(&desktop_list);
+    {
+        let desktop_list = desktop_list.downgrade();
+        windows_box.connect_map(move |_| {
+            if let Some(list) = desktop_list.upgrade() {
+                list.set_visible(crate::backend::desktop_session::offered());
+            }
+        });
     }
 
     // 5. Lock Screen

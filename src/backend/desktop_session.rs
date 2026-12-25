@@ -47,9 +47,76 @@ fn entry(entries: &Path, d: Desktop) -> PathBuf {
     entries.join(format!("{}.desktop", d.id()))
 }
 
-/// Whether there is anything to choose: the Zohara session is installed.
-pub fn offered() -> bool {
+/// Is the Zohara session installed on this computer?
+pub fn installed() -> bool {
     entry(Path::new(ENTRIES), Desktop::Zohara).is_file()
+}
+
+/// Whether there is anything to choose or to install: the session is here, or this computer follows the alpha channel,
+/// the only one that has its package.
+pub fn offered() -> bool {
+    installed() || crate::sysupdate::channel::current() == "alpha"
+}
+
+pub const PACKAGE: &str = "zohara-compositor";
+/// The session, the program that takes screenshots and the one that shows older (X11) programs. The package lists already
+/// on the computer are used: a bare `pacman -Sy` is never safe on Arch.
+const INSTALL: [&str; 7] = ["pacman", "-S", "--needed", "--noconfirm", PACKAGE, "grim", "xwayland-satellite"];
+/// Sign-in goes back to Plasma first; when that fails nothing is removed. `$0` is this program.
+const REMOVE: &str = "\"$0\" --use-desktop plasma && pacman -R --noconfirm zohara-compositor";
+
+/// What the end of a command run through the administrator prompt means.
+fn outcome(code: Option<i32>, stderr: &str) -> Result<(), String> {
+    match code {
+        Some(0) => Ok(()),
+        Some(126) | Some(127) => Err("Administrator approval was not given.".into()),
+        _ if stderr.contains("target not found") => {
+            Err("Your update channel does not list it yet. Open Update, check for updates, then try again.".into())
+        }
+        _ if stderr.contains("unable to lock database") => {
+            Err("Another update or installation is running. Wait for it to finish, then try again.".into())
+        }
+        _ if stderr.contains("failed retrieving file") || stderr.contains("failed to retrieve") => {
+            Err("The download did not work. Check the internet connection, then try again.".into())
+        }
+        _ if stderr.trim().is_empty() => Err("Something went wrong. Try again.".into()),
+        _ => Err(stderr.trim().to_string()),
+    }
+}
+
+fn as_administrator(args: &[&str]) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let out = Command::new("pkexec")
+        .args(args)
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    outcome(out.status.code(), &String::from_utf8_lossy(&out.stderr))
+}
+
+fn me() -> Result<String, String> {
+    std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).map_err(|e| e.to_string())
+}
+
+/// Downloads and installs Zohara's desktop. Plasma stays, and stays what the next sign-in starts.
+pub fn install() -> Result<(), String> {
+    as_administrator(&INSTALL)?;
+    if installed() { Ok(()) } else { Err("It was installed, but its sign-in entry is missing.".into()) }
+}
+
+/// Removes it again; not from inside it.
+pub fn remove() -> Result<(), String> {
+    if known() == Some(Desktop::Zohara) {
+        return Err("You are using it now. Sign in to Plasma first.".into());
+    }
+    as_administrator(&["sh", "-c", REMOVE, &me()?])
+}
+
+/// Chooses what the next sign-in starts.
+pub fn choose(d: Desktop) -> Result<(), String> {
+    as_administrator(&[&me()?, "--use-desktop", d.id()])
 }
 
 /// The desktop in use, from `XDG_CURRENT_DESKTOP`; `None` for one that is neither (Cinnamon, Xfce).
@@ -232,6 +299,24 @@ mod tests {
         assert_eq!(apply_in(&etc, &state, &entries, Desktop::Plasma), Ok(2));
         assert!(std::fs::read_to_string(etc.join("sddm.conf.d/auto.conf")).unwrap().contains("Session=plasma"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_failed_install_says_what_to_do() {
+        assert_eq!(outcome(Some(0), "warning: x"), Ok(()));
+        assert!(outcome(Some(126), "").unwrap_err().contains("approval"));
+        assert!(outcome(Some(1), "error: target not found: zohara-compositor").unwrap_err().contains("check for updates"));
+        assert!(outcome(Some(1), "error: failed to init transaction (unable to lock database)").unwrap_err().contains("Wait"));
+        assert!(outcome(Some(1), "error: failed retrieving file 'a' from github.com").unwrap_err().contains("internet"));
+        assert!(!outcome(None, " ").unwrap_err().is_empty());
+        assert_eq!(outcome(Some(1), " error: odd \n"), Err("error: odd".into()));
+    }
+
+    #[test]
+    fn installing_never_refreshes_the_lists_and_removing_goes_back_to_plasma_first() {
+        assert!(!INSTALL.iter().any(|a| a.starts_with("-Sy")));
+        assert!(INSTALL.contains(&PACKAGE) && REMOVE.ends_with(PACKAGE));
+        assert!(REMOVE.find("--use-desktop plasma &&").unwrap() < REMOVE.find("pacman -R").unwrap());
     }
 
     #[test]

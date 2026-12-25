@@ -495,9 +495,9 @@ fn build_ui(app: &adw::Application) {
             continue;
         }
         // Zohara Agent's page only shows where the app can be had (see `pages::zohara_ai::visible`).
-        if page_def.label == "Zohara Agent" && !pages::zohara_ai::visible() {
-            continue;
-        }
+        // Asking pacman takes most of a second on beta and stable, so there the row starts hidden and appears when the answer
+        // is yes; the window does not wait for it.
+        let ask_later = page_def.label == "Zohara Agent" && !pages::zohara_ai::visible_at_once();
 
         let row_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
         let icon = gtk4::Image::from_icon_name(page_def.icon);
@@ -543,6 +543,21 @@ fn build_ui(app: &adw::Application) {
             .build();
         row.set_widget_name(&i.to_string());
         nav_list.append(&row);
+        if ask_later {
+            row.set_visible(false);
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(pages::zohara_ai::visible());
+            });
+            gtk4::glib::timeout_add_local(std::time::Duration::from_millis(100), move || match rx.try_recv() {
+                Ok(show) => {
+                    row.set_visible(show);
+                    gtk4::glib::ControlFlow::Break
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => gtk4::glib::ControlFlow::Continue,
+                Err(_) => gtk4::glib::ControlFlow::Break,
+            });
+        }
     }
 
     let nav_scroll = gtk4::ScrolledWindow::builder()

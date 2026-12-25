@@ -17,8 +17,9 @@ fn flag_path() -> PathBuf {
 pub fn script() -> String {
     format!(
         r#"panels().forEach(function (p) {{ p.widgets().forEach(function (w) {{
-  if (w.type.indexOf("org.kde.plasma.kickoff") == 0 || w.type.indexOf("org.kde.plasma.kicker") == 0 || w.type.indexOf("org.kde.plasma.kickerdash") == 0) {{ w.currentConfigGroup = ["General"]; w.writeConfig("icon", "{ICON}"); }}
-}}); }});"#
+  if ({launcher}) {{ w.currentConfigGroup = ["General"]; w.writeConfig("icon", "{ICON}"); }}
+}}); }});"#,
+        launcher = super::start_menu_style::is_launcher_js("w.type")
     )
 }
 

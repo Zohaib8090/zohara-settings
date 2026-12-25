@@ -27,6 +27,8 @@ pub mod hibernate;
 pub mod kconfig;
 pub mod live_wallpaper;
 pub mod looks;
+pub mod panel_layout;
+pub mod start_menu_style;
 pub mod memory;
 pub mod swap;
 pub mod network;

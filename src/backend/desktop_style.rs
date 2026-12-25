@@ -10,7 +10,7 @@ use std::process::Command;
 const LEFT_DEFAULT: &str = "MS";
 const RIGHT_DEFAULT: &str = "IAX";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ButtonSide {
     Right,
     Left,
@@ -86,7 +86,7 @@ fn reconfigure_kwin() -> bool {
         .unwrap_or(false)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Hiding {
     Always,    // the bar always stays
     Auto,      // slides away, shows when the pointer reaches the edge
@@ -99,7 +99,7 @@ pub const HIDING: [(&str, Hiding, &str); 3] = [
     ("Hide when a window covers it", Hiding::Dodge, "dodgewindows"),
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Opacity {
     Adaptive,
     Solid,
@@ -109,7 +109,7 @@ pub enum Opacity {
 pub const OPACITY: [(&str, Opacity, &str); 3] =
     [("Automatic", Opacity::Adaptive, "adaptive"), ("Solid", Opacity::Solid, "opaque"), ("See-through", Opacity::Clear, "translucent")];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Bar {
     pub hiding: Hiding,
     pub floating: bool,

@@ -233,6 +233,8 @@ pub static ENTRIES: &[Entry] = &[
     e!("System font", "Personalization", "font family typeface text"),
     e!("Font size", "Personalization", "text size bigger smaller"),
     e!("Start", "Personalization", "menu launcher"),
+    e!("Presets", "Personalization", "quick looks mac windows 11 style classic taskbar layout undo"),
+    e!("Start menu style", "Personalization", "zohara menu classic launcher windows key"),
     e!("Text input", "Personalization", "typing suggestions emoji"),
     e!("Keyboard button in the taskbar", "Personalization", "on-screen keyboard touch screen tablet pop-up virtual keyboard button"),
     e!("Keyboard on the sign-in screen", "Personalization", "login screen virtual keyboard sddm touch password"),

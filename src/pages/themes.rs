@@ -234,6 +234,7 @@ fn reset_to_default(plan: look_reset::PanelPlan, restore_button: bool) -> Vec<St
     kconfig::delete("kwinrc", &["org.kde.kdecoration2"], "theme");
     kconfig::delete("kwinrc", &["org.kde.kdecoration2"], "library");
     kconfig::kwin_reconfigure();
+    note("Start menu", crate::backend::start_menu_style::set(crate::backend::start_menu_style::MenuStyle::Classic));
     // The taskbar: extra panels a theme added are removed (the one with the start menu stays), then the bar goes back to
     // the bottom with the icons at the left, and the keyboard button comes back if it was there.
     problems.extend(look_reset::apply_panel_plan(&plan));

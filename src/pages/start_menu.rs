@@ -78,8 +78,18 @@ pub fn open(parent_row: &adw::ActionRow) {
     let menu = adw::PreferencesGroup::new();
     menu.set_title("Start menu");
 
+    // These switches are settings of Plasma's menu: with the Zohara menu on they would do nothing.
+    let zohara_note = adw::ActionRow::new();
+    zohara_note.set_title("You are using the Zohara menu");
+    zohara_note.set_subtitle("Pin or unpin apps by right-clicking them in the menu. The list options belong to the classic menu.");
+    zohara_note.set_activatable(false);
+    zohara_note.set_visible(false);
+    menu.add(&zohara_note);
+    let mut classic_only: Vec<adw::SwitchRow> = Vec::new();
+
     for (key, title, sub) in SWITCHES {
         let row = adw::SwitchRow::new();
+        classic_only.push(row.clone());
         row.set_title(title);
         row.set_subtitle(sub);
         let ready = Rc::new(std::cell::Cell::new(false));
@@ -107,6 +117,13 @@ pub fn open(parent_row: &adw::ActionRow) {
         });
         menu.add(&row);
     }
+
+    in_background(crate::backend::start_menu_style::state, move |state| {
+        if state == crate::backend::start_menu_style::State::Zohara {
+            zohara_note.set_visible(true);
+            classic_only.iter().for_each(|r| r.set_visible(false));
+        }
+    });
 
     let open_menu = adw::ActionRow::new();
     open_menu.set_title("Show the Start menu");

@@ -47,7 +47,7 @@ pub struct PanelPlan {
 pub fn plan_panels(panels: &[PanelInfo]) -> PanelPlan {
     let keep = panels
         .iter()
-        .find(|p| has(p, &["org.kde.plasma.kickoff", "org.kde.plasma.kicker", "org.kde.plasma.kickerdash"]))
+        .find(|p| has(p, &crate::backend::start_menu_style::LAUNCHERS))
         .or_else(|| panels.iter().find(|p| has(p, &["org.kde.plasma.icontasks", "org.kde.plasma.taskmanager"])))
         .or_else(|| panels.first());
     let Some(k) = keep else { return PanelPlan { keep: None, remove: vec![], needs_tasks: false } };
@@ -66,7 +66,7 @@ pub fn describe(p: &PanelInfo) -> String {
             parts.push(label);
         }
     };
-    add(&["org.kde.plasma.kickoff", "org.kde.plasma.kicker"], "start menu");
+    add(&crate::backend::start_menu_style::LAUNCHERS, "start menu");
     add(&["org.kde.plasma.icontasks", "org.kde.plasma.taskmanager"], "app icons");
     add(&["org.kde.plasma.systemtray"], "system tray");
     add(&["org.kde.plasma.digitalclock"], "clock");
@@ -93,10 +93,11 @@ pub fn add_tasks_script(id: u32) -> String {
         r#"panels().forEach(function (p) {{
   if (p.id != {id}) return;
   var at = -1, ws = p.widgets();
-  for (var i = 0; i < ws.length; i++) {{ if (ws[i].type.indexOf("org.kde.plasma.kickoff") == 0 || ws[i].type.indexOf("org.kde.plasma.kicker") == 0) at = i; }}
+  for (var i = 0; i < ws.length; i++) {{ if ({launcher}) at = i; }}
   var t = p.addWidget("org.kde.plasma.icontasks");
   if (at >= 0) t.index = at + 1;
-}});"#
+}});"#,
+        launcher = crate::backend::start_menu_style::is_launcher_js("ws[i].type")
     )
 }
 

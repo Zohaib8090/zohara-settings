@@ -318,38 +318,10 @@ pub fn build() -> gtk4::Widget {
 
     taskbar_box.append(&taskbar_exp);
 
-    // 8a. Quick looks: a whole feel in one click
-    let looks_exp = adw::ExpanderRow::new();
-    looks_exp.set_title("Quick looks");
-    looks_exp.set_subtitle("Window buttons, taskbar and effects set together");
-    looks_exp.add_prefix(&gtk4::Image::from_icon_name("preferences-desktop-theme-symbolic"));
-    looks_exp.set_css_classes(&["win11-expander-row"]);
-    let looks_status = adw::ActionRow::new();
-    looks_status.set_title("Pick one to try it");
-    looks_status.set_subtitle("Your colors, icons and wallpaper stay as they are. You can still change every part below.");
-    looks_status.set_activatable(false);
-    for (i, preset) in looks::PRESETS.iter().enumerate() {
-        let row = adw::ActionRow::new();
-        row.set_title(preset.name);
-        row.set_subtitle(preset.about);
-        let btn = gtk4::Button::with_label("Use");
-        btn.set_valign(gtk4::Align::Center);
-        let status = looks_status.clone();
-        btn.connect_clicked(move |b| {
-            b.set_sensitive(false);
-            status.set_title("Applying…");
-            let (b, status) = (b.clone(), status.clone());
-            crate::backend::worker::in_background(move || looks::apply(&(looks::PRESETS[i].look)()), move |ok| {
-                b.set_sensitive(true);
-                status.set_title(if ok { "Done" } else { "Some parts were not accepted" });
-                status.set_subtitle("Open Personalization again to see every switch below in its new place.");
-            });
-        });
-        row.add_suffix(&btn);
-        looks_exp.add_row(&row);
-    }
-    looks_exp.add_row(&looks_status);
-    look_box.append(&looks_exp);
+    // 8a. At the top of this section: whole presets, then which Start menu
+    let (presets_exp, style_row) = preset_rows();
+    taskbar_box.prepend(&super::in_list(&style_row));
+    taskbar_box.prepend(&presets_exp);
 
     // 8b. Window buttons (close / minimize / maximize on the left like a Mac, or on the right)
     let buttons_row = adw::ComboRow::new();
@@ -429,6 +401,136 @@ pub fn build() -> gtk4::Widget {
     scroll.upcast()
 }
 
+/// The "Presets" expander and the "Start menu style" row. Both change the same things, so each refreshes the other.
+fn preset_rows() -> (adw::ExpanderRow, adw::ComboRow) {
+    use crate::backend::start_menu_style::{self as menu, MenuStyle, State};
+    use std::{cell::Cell, rc::Rc};
+
+    let presets = adw::ExpanderRow::new();
+    presets.set_title("Presets");
+    presets.set_subtitle("Taskbar, Start menu, window buttons and effects set up in one step");
+    presets.add_prefix(&gtk4::Image::from_icon_name("preferences-desktop-theme-symbolic"));
+    presets.set_css_classes(&["win11-expander-row"]);
+
+    let style = adw::ComboRow::new();
+    style.set_title("Start menu style");
+    style.set_subtitle("Looking…");
+    style.add_prefix(&gtk4::Image::from_icon_name("view-app-grid-symbolic"));
+    style.set_model(Some(&gtk4::StringList::new(&["Classic menu", "Zohara menu"])));
+    style.set_sensitive(false);
+
+    let status = adw::ActionRow::new();
+    status.set_title("Pick one to try it");
+    status.set_subtitle("Your colors, icons and wallpaper stay as they are. You can still change every part on its own.");
+    status.set_activatable(false);
+
+    let undo_row = adw::ActionRow::new();
+    undo_row.set_title("Go back to your own setup");
+    undo_row.set_subtitle("Puts back the taskbar, menu, buttons and effects you had before the preset");
+    let undo = gtk4::Button::with_label("Undo");
+    undo.set_valign(gtk4::Align::Center);
+    undo_row.add_suffix(&undo);
+
+    // Reads what is really there and shows it. `ready` stops that from counting as a choice.
+    let ready = Rc::new(Cell::new(false));
+    let buttons: Rc<std::cell::RefCell<Vec<gtk4::Button>>> = Default::default();
+    let refresh: Rc<dyn Fn()> = {
+        let (style, undo, ready, buttons) = (style.clone(), undo.clone(), ready.clone(), buttons.clone());
+        Rc::new(move || {
+            let (style, undo, ready, buttons) = (style.clone(), undo.clone(), ready.clone(), buttons.clone());
+            crate::backend::worker::in_background(
+                || (menu::state(), looks::saved().is_some()),
+                move |(state, can_undo)| {
+                    ready.set(false);
+                    style.set_selected(u32::from(state == State::Zohara));
+                    style.set_sensitive(state != State::Unavailable);
+                    style.set_subtitle(match state {
+                        State::Unavailable => "The Zohara menu isn't installed on this computer, so the classic menu is used",
+                        _ => "What opens from the Start button and the Windows key",
+                    });
+                    undo.set_sensitive(can_undo);
+                    buttons.borrow().iter().for_each(|b| b.set_sensitive(true));
+                    ready.set(true);
+                },
+            );
+        })
+    };
+    // One change at a time: everything that changes the desktop waits while another is being applied.
+    let busy: Rc<dyn Fn()> = {
+        let (style, undo, ready, buttons, status) = (style.clone(), undo.clone(), ready.clone(), buttons.clone(), status.clone());
+        Rc::new(move || {
+            ready.set(false);
+            style.set_sensitive(false);
+            undo.set_sensitive(false);
+            buttons.borrow().iter().for_each(|b| b.set_sensitive(false));
+            status.set_title("Applying…");
+            status.set_subtitle("");
+        })
+    };
+
+    for (i, preset) in looks::PRESETS.iter().enumerate() {
+        let row = adw::ActionRow::new();
+        row.set_title(preset.name);
+        row.set_subtitle(preset.about);
+        let btn = gtk4::Button::with_label("Use");
+        btn.set_valign(gtk4::Align::Center);
+        let (status, refresh, busy) = (status.clone(), refresh.clone(), busy.clone());
+        btn.connect_clicked(move |_| {
+            busy();
+            let (status, refresh) = (status.clone(), refresh.clone());
+            crate::backend::worker::in_background(move || looks::use_preset(&(looks::PRESETS[i].look)()), move |done| {
+                status.set_title(if done.ok { "Done" } else { "Some parts were not accepted" });
+                status.set_subtitle(if done.menu_missing {
+                    "The Zohara menu isn't installed, so the classic menu is used."
+                } else {
+                    "Open Personalization again to see every switch below in its new place."
+                });
+                refresh();
+            });
+        });
+        row.add_suffix(&btn);
+        buttons.borrow_mut().push(btn);
+        presets.add_row(&row);
+    }
+    {
+        let (status, refresh, busy) = (status.clone(), refresh.clone(), busy.clone());
+        undo.connect_clicked(move |_| {
+            busy();
+            let (status, refresh) = (status.clone(), refresh.clone());
+            crate::backend::worker::in_background(looks::undo, move |ok| {
+                status.set_title(if ok { "Your setup is back" } else { "Some parts could not be put back" });
+                status.set_subtitle(if ok { "" } else { "Press Undo again to retry." });
+                refresh();
+            });
+        });
+    }
+    {
+        let (status, refresh, busy, ready) = (status.clone(), refresh.clone(), busy.clone(), ready.clone());
+        style.connect_selected_notify(move |r| {
+            if !ready.get() {
+                return;
+            }
+            let wanted = if r.selected() == 1 { MenuStyle::Zohara } else { MenuStyle::Classic };
+            busy();
+            let (status, refresh) = (status.clone(), refresh.clone());
+            crate::backend::worker::in_background(move || menu::set(wanted), move |result| {
+                match &result {
+                    Ok(()) => status.set_title("Start menu changed"),
+                    Err(why) => {
+                        status.set_title("Start menu not changed");
+                        status.set_subtitle(why);
+                    }
+                }
+                refresh();
+            });
+        });
+    }
+    presets.add_row(&undo_row);
+    presets.add_row(&status);
+    refresh();
+    (presets, style)
+}
+
 /// Where the taskbar sits on the screen: label and the name Plasma's scripting uses.
 pub const POSITIONS: [(&str, &str); 4] = [("Bottom", "bottom"), ("Top", "top"), ("Left side", "left"), ("Right side", "right")];
 
@@ -447,7 +549,7 @@ panels().forEach(function (p) {{
   var ws = p.widgets(), first = -1, last = -1;
   for (var i = 0; i < ws.length; i++) {{
     var t = ws[i].type;
-    if (t.indexOf("org.kde.plasma.kickoff") == 0 || t.indexOf("org.kde.plasma.kicker") == 0 ||
+    if ({first_launcher} ||
         t == "org.kde.plasma.icontasks" || t == "org.kde.plasma.taskmanager") {{ if (first < 0) first = i; last = i; }}
   }}
   if (first < 0) return;
@@ -457,16 +559,18 @@ panels().forEach(function (p) {{
   ws = p.widgets(); first = -1; last = -1;
   for (var j = 0; j < ws.length; j++) {{
     var u = ws[j].type;
-    if (u.indexOf("org.kde.plasma.kickoff") == 0 || u.indexOf("org.kde.plasma.kicker") == 0 ||
+    if ({second_launcher} ||
         u == "org.kde.plasma.icontasks" || u == "org.kde.plasma.taskmanager") {{ if (first < 0) first = j; last = j; }}
   }}
   var a = p.addWidget("org.kde.plasma.panelspacer"); a.index = first;
   if (ALIGN == 1) {{ var b = p.addWidget("org.kde.plasma.panelspacer"); b.index = last + 2; }}
-}});"#
+}});"#,
+        first_launcher = crate::backend::start_menu_style::is_launcher_js("t"),
+        second_launcher = crate::backend::start_menu_style::is_launcher_js("u"),
     )
 }
 
-pub(super) fn run_taskbar_script(align: u32, location: Option<&str>) -> bool {
+pub(crate) fn run_taskbar_script(align: u32, location: Option<&str>) -> bool {
     Command::new("dbus-send")
         .args(["--session", "--type=method_call", "--dest=org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript"])
         .arg(format!("string:{}", taskbar_script(align, location)))

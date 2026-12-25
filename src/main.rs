@@ -673,8 +673,10 @@ fn build_ui(app: &adw::Application) {
         .default_width(1120)
         .default_height(760)
         .content(&root_h_box)
-        .css_classes(vec!["win11-window".to_string()])
         .build();
+    // Add the class, never `css_classes(...)` in the builder: that replaces the whole list, and with it the "csd" and
+    // "background" classes GTK puts on the window itself, which are what give it its rounded corners and its shadow.
+    window.add_css_class("win11-window");
 
     // Lets any page open another one: `pages::goto(widget, "Mouse")`.
     // idx is PAGES's own index, which no longer lines up with the sidebar
@@ -821,6 +823,25 @@ mod tests {
         let mut all = sidebar_order();
         all.sort();
         assert_eq!(all, (0..PAGES.len()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn the_window_keeps_its_rounded_corners() {
+        // A builder's css_classes(...) wipes the classes that round the window (see build_ui). No window may use it.
+        let mut files = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(path) = files.pop() {
+            if path.is_dir() {
+                files.extend(std::fs::read_dir(&path).unwrap().map(|f| f.unwrap().path()));
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            for kind in ["adw::ApplicationWindow", "adw::Window", "gtk4::Window"] {
+                for part in text.split(&format!("{kind}::builder()")).skip(1) {
+                    let builder = part.split(".build()").next().unwrap_or("");
+                    assert!(!builder.contains("css_classes("), "{kind} in {} sets css_classes in its builder", path.display());
+                }
+            }
+        }
     }
 
     #[test]

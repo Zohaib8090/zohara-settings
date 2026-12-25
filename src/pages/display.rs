@@ -648,7 +648,7 @@ fn slider_row(title: &str, min: u32, max: u32, value: u32, suffix: &'static str,
     let scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, min as f64, max as f64, 1.0);
     scale.set_value(value.clamp(min, max) as f64);
     scale.set_hexpand(true);
-    scale.set_width_request(240);
+    scale.set_width_request(120);
     scale.set_valign(gtk4::Align::Center);
     scale.set_draw_value(true);
     scale.set_margin_end(12);

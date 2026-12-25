@@ -593,15 +593,26 @@ fn installed_group(page: &gtk4::Box) -> adw::PreferencesGroup {
     g.set_description(Some("Finding your apps…"));
     // Scoped on purpose: this box only searches the apps below, not the settings (that is the box at the top of the window).
     let search = gtk4::SearchEntry::builder().placeholder_text("Search installed apps").tooltip_text("Searches only the apps in this list").build();
-    search.set_valign(gtk4::Align::Center);
-    g.set_header_suffix(Some(&search));
+    // Not a header suffix: a search box beside the description is wider than a narrow window has room for, and pushed the
+    // whole page past its edge. It sits under the description instead and takes the width there is.
+    search.set_hexpand(true);
+    search.set_margin_bottom(8);
+    g.add(&search);
 
     // Where an app came from, and whether parts of the desktop are shown.
     // Two lines: chips and the switch side by side were wider than the default window, which pushed the whole page
     // (and its scrollbar) off the right edge.
     let bar = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
     bar.set_margin_bottom(8);
-    let chips_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    // A wrapping row: six chips side by side needed about 510 px, which pushed the page past a narrow window's edge.
+    let chips_box = gtk4::FlowBox::new();
+    chips_box.set_selection_mode(gtk4::SelectionMode::None);
+    chips_box.set_min_children_per_line(1);
+    chips_box.set_max_children_per_line(6);
+    chips_box.set_column_spacing(6);
+    chips_box.set_row_spacing(6);
+    chips_box.set_homogeneous(false);
+    chips_box.set_halign(gtk4::Align::Start);
     let mut chips: Vec<(Chip, gtk4::ToggleButton)> = Vec::new();
     for (chip, label, tip) in [
         (Chip::All, "All", "Every app"),

@@ -32,6 +32,43 @@ pub fn version() -> Option<String> {
     parse_version(&String::from_utf8_lossy(&out.stdout))
 }
 
+/// The version the computer's package lists offer (`pacman -Si`), if the channel has the package. Reads the lists already on
+/// the computer; nothing is downloaded.
+pub fn offered_version() -> Option<String> {
+    let out = Command::new("pacman").args(["-Si", PACKAGE]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_si_version(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `Version         : 0.1.0-2` in `pacman -Si` output -> `0.1.0-2`.
+fn parse_si_version(text: &str) -> Option<String> {
+    text.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        (k.trim() == "Version").then(|| v.trim().to_string()).filter(|v| !v.is_empty())
+    })
+}
+
+/// Is `candidate` newer than `installed`? Decided by pacman's own `vercmp`; false when it cannot be asked.
+fn is_newer(installed: &str, candidate: &str) -> bool {
+    Command::new("vercmp")
+        .args([candidate, installed])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
+        .unwrap_or(false)
+}
+
+/// The newer version the package lists offer, or None when the installed one is the newest they know.
+pub fn update_available() -> Option<String> {
+    let installed = version()?;
+    let offered = offered_version()?;
+    is_newer(&installed, &offered).then_some(offered)
+}
+
 /// `zohara-agent 0.1.0-1` -> `0.1.0-1`.
 fn parse_version(line: &str) -> Option<String> {
     let mut it = line.split_whitespace();
@@ -70,6 +107,26 @@ pub fn install() -> Result<(), String> {
 
 const INSTALL: [&str; 7] = ["pacman", "-S", "--needed", "--noconfirm", "--ask", "4", PACKAGE];
 
+/// The command that updates only this package. The package lists are refreshed first only when the computer's mirror is pinned
+/// to an approved day (then a refresh changes nothing official); on any other computer a bare `pacman -Sy` is never safe on
+/// Arch, so the lists already there are used and Zohara Update is the place that refreshes them.
+fn update_args(pinned: bool) -> Vec<String> {
+    let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    if pinned && crate::sysupdate::manifest::sync_args_safe(&["-Sy", "--noconfirm"], true) {
+        s(&["sh", "-c", "pacman -Sy --noconfirm --disable-download-timeout && pacman -S --noconfirm --needed zohara-agent"])
+    } else {
+        s(&["pacman", "-S", "--noconfirm", "--needed", PACKAGE])
+    }
+}
+
+/// Updates just Zohara Agent (administrator prompt), separately from the system update. Returns (version before, version after).
+pub fn update() -> Result<(Option<String>, Option<String>), String> {
+    let before = version();
+    let pinned = crate::sysupdate::manifest::current_pinned_date().is_some();
+    run(Command::new("pkexec").args(update_args(pinned))).map_err(explain)?;
+    Ok((before, version()))
+}
+
 /// Removes the package (administrator prompt). Chats, projects and settings in the home folder stay.
 pub fn remove() -> Result<(), String> {
     run(Command::new("pkexec").args(["pacman", "-R", "--noconfirm", PACKAGE])).map_err(explain)
@@ -96,6 +153,23 @@ mod tests {
         assert_eq!(parse_version("other-pkg 1.0-1\n"), None);
         assert_eq!(parse_version("zohara-ai 0.1.0-1\n"), None);
         assert_eq!(parse_version(""), None);
+    }
+
+    #[test]
+    fn the_offered_version_is_read_from_pacman_info() {
+        let si = "Repository      : zohara-alpha\nName            : zohara-agent\nVersion         : 0.1.0-2\nDescription     : x: y\n";
+        assert_eq!(parse_si_version(si).as_deref(), Some("0.1.0-2"));
+        assert_eq!(parse_si_version("Name : zohara-agent\n"), None);
+    }
+
+    #[test]
+    fn an_update_never_refreshes_the_lists_unless_the_day_is_pinned() {
+        let plain = update_args(false);
+        assert_eq!(plain, vec!["pacman", "-S", "--noconfirm", "--needed", "zohara-agent"]);
+        assert!(!update_args(false).join(" ").contains("-Sy"));
+        let pinned = update_args(true);
+        assert_eq!(pinned[0], "sh");
+        assert!(pinned[2].contains("pacman -Sy") && pinned[2].ends_with("zohara-agent"));
     }
 
     #[test]

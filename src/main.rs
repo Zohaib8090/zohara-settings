@@ -110,9 +110,13 @@ fn main() -> glib::ExitCode {
             }
         }
     }
-    // KDE Wallet starts off (autostart, once).
+    // KDE Wallet is off in the live session only (autostart).
     if args.iter().any(|a| a == "--wallet-default") {
         std::process::exit(backend::wallet::apply_default());
+    }
+    // Did KDE Wallet unlock at sign-in? (autostart)
+    if args.iter().any(|a| a == "--wallet-check") {
+        std::process::exit(backend::wallet::check_after_sign_in());
     }
     // The Zohara logo on the start button (autostart, once).
     if args.iter().any(|a| a == "--branding") {
@@ -282,17 +286,17 @@ static PAGES: &[PageDef] = &[
     // Reached from Apps' own "Default apps" row (already existed).
     PageDef { label: "Default apps",         icon: "preferences-desktop-default-applications-symbolic", hidden: true, parent: Some(5) },
     PageDef { label: "About",                icon: "help-about-symbolic",                          hidden: false, parent: None },
-    PageDef { label: "Zohara Link",          icon: "phone-symbolic",                               hidden: false, parent: None },
-    PageDef { label: "Zohara Agent",            icon: "starred-symbolic",                             hidden: false, parent: None },
+    PageDef { label: "Zohara Link",          icon: "zohara-settings-link",                               hidden: false, parent: None },
+    PageDef { label: "Zohara Agent",            icon: "zohara-settings-agent",                             hidden: false, parent: None },
     PageDef { label: "Troubleshoot",         icon: "system-help-symbolic",                         hidden: false, parent: None },
 ];
 
 /// The order the sidebar rows are added in, as `PAGES` indices (rows keep their index as their name, so moving a row
-/// here changes nothing else): Network & internet above Bluetooth & devices, Zohara's own pages near the end, then
-/// About and Troubleshoot.
+/// here changes nothing else): Network & internet above Bluetooth & devices, Zohara's own pages after Privacy & security, then
+/// Troubleshoot and About.
 fn sidebar_order() -> Vec<usize> {
     let zohara_group = ["Zohara Update", "Zohara Link", "Zohara Agent"];
-    let closing = ["About", "Troubleshoot"];
+    let closing = ["Troubleshoot", "About"];
     let at = |l: &str| PAGES.iter().position(|p| p.label == l);
     let mut order: Vec<usize> = (0..PAGES.len()).filter(|&i| !zohara_group.contains(&PAGES[i].label) && !closing.contains(&PAGES[i].label)).collect();
     let row = |l: &str| order.iter().position(|&i| PAGES[i].label == l);
@@ -304,6 +308,12 @@ fn sidebar_order() -> Vec<usize> {
     order
 }
 
+/// The name a sidebar row shows. The pages keep their `PAGES` label as their key (search, `--page`, notifications); only the
+/// row is shortened: the update page is just "Update", since it is part of the operating system.
+fn sidebar_label(label: &str) -> &str {
+    if label == "Zohara Update" { "Update" } else { label }
+}
+
 /// Build a page, isolating failures: a page that panics while being built
 /// shows an explanation (and is logged with a crash report) instead of
 /// closing Settings.
@@ -312,6 +322,7 @@ fn build_page(index: usize) -> gtk4::Widget {
     backend::diag::set_current_page(label);
     match backend::diag::guard(label, || build_page_inner(index)) {
         Ok(w) => {
+            pages::let_labels_wrap(&w);
             let moved = pages::adopt_orphan_rows(&w);
             if moved > 0 {
                 log::info!("{label}: {moved} row(s) were outside a list and were moved into one");
@@ -474,29 +485,8 @@ fn build_ui(app: &adw::Application) {
     nav_list.set_css_classes(&["win11-nav-list"]);
     nav_list.set_selection_mode(gtk4::SelectionMode::Single);
 
-    // Home..Privacy is the main settings list. Zohara's own pages (Zohara Update, Zohara Link, Zohara Agent) sit together under a
-    // "Zohara" heading with a divider, and About and Troubleshoot close the list under another divider.
-    nav_list.set_header_func(|row, _before| {
-        let label = row.widget_name().parse::<usize>().ok().and_then(|i| PAGES.get(i)).map(|p| p.label).unwrap_or("");
-        match label {
-            "Zohara Update" => {
-                let h = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-                let sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
-                sep.set_css_classes(&["win11-nav-separator"]);
-                h.append(&sep);
-                let cap = gtk4::Label::builder().label("Zohara").halign(gtk4::Align::Start).css_classes(vec!["win11-nav-group".to_string()]).build();
-                h.append(&cap);
-                row.set_header(Some(&h));
-            }
-            "About" => {
-                let sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
-                sep.set_css_classes(&["win11-nav-separator"]);
-                row.set_header(Some(&sep));
-            }
-            _ => row.set_header(None::<&gtk4::Widget>),
-        }
-    });
-
+    // One list: Home..Privacy, then Zohara Update, Zohara Link and Zohara Agent as ordinary rows (they are part of the operating
+    // system, not a separate "Zohara" section), and Troubleshoot and About closing the list. No dividers or headings.
     for i in sidebar_order() {
         let page_def = &PAGES[i];
         // Not a sidebar row -- still fully routable (see goto()/build_page(),
@@ -540,7 +530,7 @@ fn build_ui(app: &adw::Application) {
         icon.set_css_classes(&[accent]);
 
         let lbl = gtk4::Label::builder()
-            .label(page_def.label)
+            .label(sidebar_label(page_def.label))
             .halign(gtk4::Align::Start)
             .hexpand(true)
             .build();
@@ -829,10 +819,18 @@ mod tests {
     }
 
     #[test]
+    fn the_update_row_says_update_and_the_others_keep_their_names() {
+        assert_eq!(sidebar_label("Zohara Update"), "Update");
+        assert_eq!(sidebar_label("Zohara Link"), "Zohara Link");
+        assert_eq!(sidebar_label("Zohara Agent"), "Zohara Agent");
+        assert_eq!(sidebar_label("Home"), "Home");
+    }
+
+    #[test]
     fn the_sidebar_lists_network_above_bluetooth() {
         let rows: Vec<&str> = sidebar_order().into_iter().filter(|&i| !PAGES[i].hidden).map(|i| PAGES[i].label).collect();
         assert_eq!(&rows[..4], &["Home", "System", "Network & internet", "Bluetooth & devices"]);
-        assert_eq!(&rows[rows.len() - 2..], &["About", "Troubleshoot"]);
+        assert_eq!(&rows[rows.len() - 2..], &["Troubleshoot", "About"]);
         // every page still appears exactly once
         let mut all = sidebar_order();
         all.sort();

@@ -177,15 +177,185 @@ fn security_group() -> adw::PreferencesGroup {
         fw.set_subtitle("The ufw firewall is not installed");
     }
     g.add(&fw);
-    let wallet = guarded_switch(
-        "Save passwords with KDE Wallet",
-        "Turn off to stop the wallet window that Brave and other apps open. Browsers then keep saved passwords in their own, less private store. Restart the browser after changing this",
-        "dialog-password-symbolic",
-        crate::backend::wallet::is_enabled,
-        crate::backend::wallet::set_enabled,
-    );
-    g.add(&wallet);
+    wallet_rows(&g);
     g
+}
+
+// ── KDE Wallet ─────────────────────────────────────────────────────────────
+
+fn notice(w: &impl IsA<gtk4::Widget>, title: &str, body: &str) {
+    let d = adw::AlertDialog::new(Some(title), Some(body));
+    d.add_response("ok", "OK");
+    d.present(Some(w));
+}
+
+/// Explains what KDE's own wallet window will ask, then opens it. `login` names the password to type as the new one.
+pub(crate) fn wallet_change_dialog(w: &gtk4::Widget, login: &str) {
+    let body = format!(
+        "KDE's wallet window opens next.\n\n1. If it asks for the current password, type the old wallet password.\n2. Type {login} twice as the new password.\n\nThe wallet then unlocks by itself when you sign in."
+    );
+    let d = adw::AlertDialog::new(Some("Change the wallet password"), Some(&body));
+    d.add_responses(&[("cancel", "Cancel"), ("go", "Continue")]);
+    d.set_response_appearance("go", adw::ResponseAppearance::Suggested);
+    d.set_close_response("cancel");
+    let w2 = w.clone();
+    d.connect_response(Some("go"), move |_, _| {
+        crate::backend::wallet::set_reminder(true);
+        let w3 = w2.clone();
+        in_background(crate::backend::wallet::open_change_password, move |res| {
+            if let Err(e) = res {
+                notice(&w3, "The wallet window could not be opened", &e);
+            }
+        });
+    });
+    d.present(Some(w));
+}
+
+fn wallet_reset_dialog(w: &gtk4::Widget, refresh: Rc<dyn Fn()>) {
+    let d = adw::AlertDialog::new(
+        Some("Reset KDE Wallet?"),
+        Some("Use this only if you forgot the wallet password. Apps will ask you to sign in again, and passwords saved in the wallet will be gone from them.\n\nThe old wallet is kept in a backup folder, so it can be recovered if you remember its password. A new, empty wallet is set up with your sign-in password when you next sign in."),
+    );
+    d.add_responses(&[("cancel", "Cancel"), ("reset", "Reset wallet")]);
+    d.set_response_appearance("reset", adw::ResponseAppearance::Destructive);
+    d.set_close_response("cancel");
+    let w2 = w.clone();
+    d.connect_response(Some("reset"), move |_, _| {
+        let (w3, refresh) = (w2.clone(), refresh.clone());
+        in_background(crate::backend::wallet::reset, move |res| match res {
+            Ok(backup) => {
+                refresh();
+                let done = adw::AlertDialog::new(
+                    Some("Wallet reset"),
+                    Some(&format!("Restart now and sign in with your password to set up the new wallet.\n\nThe old wallet is in {}", backup.display())),
+                );
+                done.add_responses(&[("later", "Later"), ("restart", "Restart now")]);
+                done.set_response_appearance("restart", adw::ResponseAppearance::Suggested);
+                done.set_close_response("later");
+                done.connect_response(Some("restart"), |_, _| {
+                    let _ = Command::new("systemctl").arg("reboot").spawn();
+                });
+                done.present(Some(&w3));
+            }
+            Err(e) => notice(&w3, "The wallet was not reset", &e),
+        });
+    });
+    d.present(Some(w));
+}
+
+fn wallet_status(lock: crate::backend::wallet::Lock, exists: bool, autologin: bool) -> &'static str {
+    use crate::backend::wallet::Lock;
+    if autologin {
+        "You are signed in automatically, so the wallet cannot unlock by itself and asks for its password"
+    } else if !exists {
+        "No wallet yet. One is set up with your sign-in password when you next sign in"
+    } else {
+        match lock {
+            Lock::Unlocked => "Unlocked",
+            Lock::Locked => "Locked. If it does not unlock when you sign in, set its password to your sign-in password",
+            Lock::Unknown => "Make it the same as your sign-in password so that it unlocks by itself",
+        }
+    }
+}
+
+fn wallet_rows(g: &adw::PreferencesGroup) {
+    use crate::backend::wallet;
+
+    let switch = adw::SwitchRow::new();
+    switch.set_title("Save passwords with KDE Wallet");
+    switch.set_subtitle("Keeps apps such as Brave and Claude signed in. Restart open apps after changing this");
+    switch.add_prefix(&gtk4::Image::from_icon_name("dialog-password-symbolic"));
+    switch.set_active(wallet::is_enabled());
+
+    let password = adw::ActionRow::new();
+    password.set_title("KDE Wallet password");
+    password.add_prefix(&gtk4::Image::from_icon_name("changes-prevent-symbolic"));
+    let change = gtk4::Button::with_label("Change…");
+    change.set_valign(gtk4::Align::Center);
+    change.connect_clicked(|b| wallet_change_dialog(b.upcast_ref(), "your sign-in password"));
+    password.add_suffix(&change);
+
+    let forgot = adw::ActionRow::new();
+    forgot.set_title("Forgot the wallet password?");
+    forgot.add_prefix(&gtk4::Image::from_icon_name("edit-undo-symbolic"));
+    forgot.set_subtitle("Start again with an empty wallet. The old one is kept as a backup");
+    let reset = gtk4::Button::with_label("Reset…");
+    reset.set_valign(gtk4::Align::Center);
+    reset.add_css_class("destructive-action");
+    forgot.add_suffix(&reset);
+
+    let refresh = {
+        let (password, change, forgot) = (password.clone(), change.clone(), forgot.clone());
+        move || {
+            let on = wallet::is_enabled();
+            password.set_visible(on);
+            forgot.set_visible(on);
+            let exists = wallet::exists();
+            change.set_sensitive(exists);
+            forgot.set_sensitive(exists);
+            let (password, autologin) = (password.clone(), wallet::signs_in_by_itself());
+            in_background(wallet::lock_state, move |lock| password.set_subtitle(wallet_status(lock, exists, autologin)));
+        }
+    };
+    refresh();
+    let after_reset: Rc<dyn Fn()> = Rc::new(refresh.clone());
+    reset.connect_clicked(move |b| wallet_reset_dialog(b.upcast_ref(), after_reset.clone()));
+    // The wallet window and sign-ins change the state while this page is open: look again when it is shown.
+    let again = refresh.clone();
+    password.connect_map(move |_| again());
+
+    let reverting = Rc::new(Cell::new(false));
+    switch.connect_active_notify(move |r| {
+        if reverting.get() {
+            return;
+        }
+        let on = r.is_active();
+        let apply = {
+            let (r, reverting, refresh) = (r.clone(), reverting.clone(), refresh.clone());
+            move || {
+                r.set_sensitive(false);
+                let (r, reverting, refresh) = (r.clone(), reverting.clone(), refresh.clone());
+                in_background(
+                    move || wallet::set_enabled(on),
+                    move |ok| {
+                        if !ok {
+                            reverting.set(true);
+                            r.set_active(wallet::is_enabled());
+                            reverting.set(false);
+                        }
+                        r.set_sensitive(true);
+                        refresh();
+                    },
+                );
+            }
+        };
+        if on {
+            apply();
+            return;
+        }
+        let d = adw::AlertDialog::new(
+            Some("Turn KDE Wallet off?"),
+            Some("Apps such as Claude may sign you out after every restart. Browsers keep saved passwords in their own, less private store."),
+        );
+        d.add_responses(&[("cancel", "Keep it on"), ("off", "Turn off")]);
+        d.set_response_appearance("off", adw::ResponseAppearance::Destructive);
+        d.set_close_response("cancel");
+        let (r2, reverting) = (r.clone(), reverting.clone());
+        d.connect_response(None, move |_, answer| {
+            if answer == "off" {
+                apply();
+            } else {
+                reverting.set(true);
+                r2.set_active(true);
+                reverting.set(false);
+            }
+        });
+        d.present(Some(r));
+    });
+
+    g.add(&switch);
+    g.add(&password);
+    g.add(&forgot);
 }
 
 // ── Firewall rules ─────────────────────────────────────────────────────────

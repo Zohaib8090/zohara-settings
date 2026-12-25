@@ -1,0 +1,10 @@
+<svg viewBox="0 0 340 340" xmlns="http://www.w3.org/2000/svg">
+  <!-- Zohara Agent app icon: the mark on the dark Zohara tile -->
+  <rect width="340" height="340" rx="64" fill="#0B0E14"/>
+  <g transform="translate(40,40) scale(2.0)">
+    <defs><mask id="gap"><rect width="120" height="120" fill="#fff"/><circle cx="94" cy="26" r="16" fill="#000"/></mask></defs>
+    <circle cx="60" cy="60" r="48" fill="none" stroke="#5FD4D4" stroke-width="8" mask="url(#gap)"/>
+    <path d="M60 30 Q60 60 90 60 Q60 60 60 90 Q60 60 30 60 Q60 60 60 30Z" fill="#7EE0E0"/>
+    <path d="M94 14 Q94 26 106 26 Q94 26 94 38 Q94 26 82 26 Q94 26 94 14Z" fill="#F2B84B"/>
+  </g>
+</svg>

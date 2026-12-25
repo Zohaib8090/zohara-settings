@@ -4,6 +4,7 @@
 //! Settings' own engine (check, update, undo, restore points, channel), with its own copy of the approval-list checker.
 pub mod channel;
 pub mod manifest;
+pub mod ownership;
 pub mod recommended;
 pub mod routes_ui;
 pub mod ui;

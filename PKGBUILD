@@ -107,6 +107,12 @@ package() {
   # autostart that points the start menu at it once.
   install -Dm644 "$startdir/data/icons/scalable/apps/zohara-start.svg" \
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/zohara-start.svg"
+  # The Zohara Link and Zohara Agent icons for the sidebar and the page titles. Own names, so they never clash with the files
+  # the zohara-link and zohara-agent packages install.
+  for n in agent link; do
+    install -Dm644 "$startdir/data/icons/scalable/apps/zohara-settings-$n.svg" \
+      "$pkgdir/usr/share/icons/hicolor/scalable/apps/zohara-settings-$n.svg"
+  done
   install -Dm644 "$startdir/data/zohara-branding.desktop" "$pkgdir/etc/xdg/autostart/zohara-branding.desktop"
   # the round-button window decoration
   (cd "$startdir/data/kwin/decorations/kwin4_decoration_qml_zohara" && find . -type f -print0) | while IFS= read -r -d '' f; do
@@ -129,6 +135,7 @@ package() {
   # The lock screen must not lock the account out when it wakes from sleep (see the comments inside the file).
   install -Dm644 "$startdir/data/pam-kde" "$pkgdir/etc/pam.d/kde"
   install -Dm644 "$startdir/data/zohara-wallet-default.desktop" "$pkgdir/etc/xdg/autostart/zohara-wallet-default.desktop"
+  install -Dm644 "$startdir/data/zohara-wallet-check.desktop" "$pkgdir/etc/xdg/autostart/zohara-wallet-check.desktop"
 
   # The terminal banner logo (copied over the ISO's old one by the install hook on machines installed earlier).
   install -Dm644 "$startdir/data/zohara-logo.txt" "$pkgdir/usr/share/zohara/zohara-logo.txt"
@@ -214,6 +221,12 @@ package() {
   # Tray indicators for microphone / camera / location use (autostarted).
   install -Dm644 "$startdir/data/zohara-privacy-indicator.desktop" \
     "$pkgdir/etc/xdg/autostart/zohara-privacy-indicator.desktop"
+
+  # How many computers use Zohara OS: at most one download a day of a fixed file, no personal data (docs/ACTIVE-COUNT.md).
+  install -Dm755 "$startdir/data/zohara-active-count" "$pkgdir/usr/lib/zohara/zohara-active-count"
+  install -Dm644 "$startdir/data/zohara-active-count.service" "$pkgdir/usr/lib/systemd/system/zohara-active-count.service"
+  install -Dm644 "$startdir/data/zohara-active-count.timer" "$pkgdir/usr/lib/systemd/system/zohara-active-count.timer"
+  install -Dm644 "$startdir/docs/ACTIVE-COUNT.md" "$pkgdir/usr/share/doc/zohara-settings/ACTIVE-COUNT.md"
 
   # License
   if [ -f "$startdir/LICENSE" ]; then

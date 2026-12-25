@@ -371,11 +371,21 @@ fn fill(holder: &gtk4::Box) {
     find.set_tooltip_text(Some("Look for programs that a Windows installer put on this computer"));
     let h = holder.clone();
     find.connect_clicked(move |b| found_window(b, &h));
-    let buttons = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    // Not a header suffix: beside the description it squeezed the text into a column one letter wide on a narrow window.
+    // A wrapping row of buttons under the description instead.
+    let buttons = gtk4::FlowBox::new();
+    buttons.set_selection_mode(gtk4::SelectionMode::None);
+    buttons.set_min_children_per_line(1);
+    buttons.set_max_children_per_line(3);
+    buttons.set_column_spacing(6);
+    buttons.set_row_spacing(6);
+    buttons.set_homogeneous(false);
+    buttons.set_halign(gtk4::Align::Start);
+    buttons.set_margin_bottom(8);
     buttons.append(&from_apps);
     buttons.append(&add);
     buttons.append(&find);
-    g.set_header_suffix(Some(&buttons));
+    g.add(&buttons);
 
     let games = my_games();
     if games.is_empty() {

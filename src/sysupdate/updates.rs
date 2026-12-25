@@ -16,9 +16,11 @@
 //! update" reverses. Restore points (snapshots) bring back the whole system.
 
 use super::manifest;
+use super::ownership;
 use super::x11_gate::{self, Gate};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -49,8 +51,14 @@ impl PkgUpdate {
 pub struct UpdateSet {
     /// Zohara's own packages: can be updated one at a time.
     pub zohara: Vec<PkgUpdate>,
-    /// Everything else from pacman: updated together.
+    /// Everything else from pacman that this page installs: updated together.
     pub system: Vec<PkgUpdate>,
+    /// Of `system`: the person's own apps from the official repositories. Counted on the page, not listed.
+    pub apps_along: HashSet<String>,
+    /// Of `system`: Store apps that have to be updated too, or the system update could not be installed.
+    pub forced: Vec<String>,
+    /// Store apps with a newer version that the system update leaves alone.
+    pub left_to_store: Vec<String>,
     /// Sources that couldn't be checked (offline, tool missing).
     pub errors: Vec<String>,
     /// Programs Zohara recommends that this computer doesn't have yet (not counted as updates).
@@ -95,9 +103,13 @@ pub fn parse_checkupdates(text: &str) -> Vec<PkgUpdate> {
 /// reads the system's mirrorlist, so this repeats what it does with a
 /// pacman.conf whose mirrorlist is the pinned one (nothing on the system is touched).
 /// The updates on offer, and whether installing them takes Plasma's X11 session away from this computer.
+#[derive(Default)]
 struct Found {
     updates: Vec<PkgUpdate>,
     removes_plasma_x11: bool,
+    apps_along: HashSet<String>,
+    forced: Vec<String>,
+    left_to_store: Vec<String>,
 }
 
 fn check_pacman_pinned() -> Result<Found, String> {
@@ -156,7 +168,29 @@ fn check_pacman_pinned() -> Result<Found, String> {
         let gone = !has("-Si").map_err(|e| e.to_string())?;
         let removes_plasma_x11 = gone && (has("-Qq").map_err(|e| e.to_string())? || x11_gate::in_use_under(Path::new("/proc")));
         // -Qu exits 1 when there is nothing to update.
-        Ok(Found { updates: parse_checkupdates(&String::from_utf8_lossy(&o.stdout)), removes_plasma_x11 })
+        let mut updates = parse_checkupdates(&String::from_utf8_lossy(&o.stdout));
+        updates.retain(|u| !m.held_packages.contains(&u.name));
+        let db_args = ["--config", conf.as_str(), "--dbpath", db.as_str()];
+        let facts = ownership::facts(&db_args);
+        let wanted: Vec<String> = updates.iter().filter(|u| facts.stores(&u.name)).map(|u| u.name.clone()).collect();
+        let (left_to_store, forced) = ownership::settle(wanted, |apps| {
+            let ignore: Vec<&str> = m.held_packages.iter().chain(apps).map(String::as_str).collect();
+            let o = Command::new("pacman")
+                .args(db_args)
+                .args(["-Su", "--print", "--noconfirm", "--ignore", &ignore.join(",")])
+                .env("LC_ALL", "C")
+                .output()
+                .map_err(|e| e.to_string())?;
+            if o.status.success() {
+                Ok(())
+            } else {
+                Err(format!("{}\n{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+            }
+        });
+        updates.retain(|u| !left_to_store.contains(&u.name));
+        let theirs: Vec<String> = updates.iter().filter(|u| facts.moves_with_system(&u.name)).map(|u| u.name.clone()).collect();
+        let apps_along = ownership::with_launcher(&theirs);
+        Ok(Found { updates, removes_plasma_x11, apps_along, forced, left_to_store })
     })();
     let _ = std::fs::remove_dir_all(&dir);
     result
@@ -168,8 +202,8 @@ fn check_pacman() -> Result<Found, String> {
     }
     let o = Command::new("checkupdates").output().map_err(|_| "Checking for system updates needs pacman-contrib, which isn't installed".to_string())?;
     match o.status.code() {
-        Some(0) => Ok(Found { updates: parse_checkupdates(&String::from_utf8_lossy(&o.stdout)), removes_plasma_x11: false }),
-        Some(2) => Ok(Found { updates: Vec::new(), removes_plasma_x11: false }),
+        Some(0) => Ok(Found { updates: parse_checkupdates(&String::from_utf8_lossy(&o.stdout)), ..Default::default() }),
+        Some(2) => Ok(Found::default()),
         _ => {
             let e = String::from_utf8_lossy(&o.stderr);
             let last = e.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("unknown error");
@@ -188,6 +222,9 @@ pub fn check_all() -> UpdateSet {
             removes = found.removes_plasma_x11 && !system.is_empty();
             set.zohara = zohara;
             set.system = system;
+            set.apps_along = found.apps_along;
+            set.forced = found.forced;
+            set.left_to_store = found.left_to_store;
         }
         Err(e) => set.errors.push(e),
     }
@@ -348,12 +385,13 @@ fn upgrade_args(held: &str) -> Vec<String> {
 /// verify the signed manifest and move the mirror to its date, refresh the
 /// keyring (so new packages verify), then a full upgrade. pacman's own hooks
 /// (snap-pac) save a restore point before and after.
-fn apply_system_pinned(x11_agreed: bool, tx: &Sender<String>) -> Result<(), String> {
+fn apply_system_pinned(x11_agreed: bool, left_to_store: &[String], tx: &Sender<String>) -> Result<(), String> {
     let _ = tx.send("Checking that this update was approved…".into());
     let signed = manifest::fetch_verified()?;
     manifest::decide(manifest::current_pinned_date().as_deref(), &signed.manifest, env!("CARGO_PKG_VERSION"))?;
 
-    let held = signed.manifest.held_packages.join(",");
+    // Store apps stay as they are: the Store updates them.
+    let held = signed.manifest.held_packages.iter().chain(left_to_store).map(String::as_str).collect::<Vec<_>>().join(",");
     let upgrade = upgrade_args(&held);
     let upgrade: Vec<&str> = upgrade.iter().map(String::as_str).collect();
     // The date is pinned by the time these run, so the refresh is safe; the
@@ -385,18 +423,18 @@ fn apply_system_pinned(x11_agreed: bool, tx: &Sender<String>) -> Result<(), Stri
 /// Installs what was chosen. `system` updates all of pacman's packages
 /// (Zohara's included); otherwise only the named Zohara packages are updated.
 /// `x11_agreed`: the person was told that this update removes Plasma (X11) and chose to go on.
-pub fn apply(system: bool, system_pending: bool, zohara: &[String], x11_agreed: bool, tx: &Sender<String>) -> Result<(), String> {
+pub fn apply(system: bool, system_pending: bool, zohara: &[String], x11_agreed: bool, left_to_store: &[String], tx: &Sender<String>) -> Result<(), String> {
     // Queue behind any update or undo already running here (pacman
     // allows one at a time; a second would fail on its database lock).
     let _guard = PACKAGE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    if zohara.iter().any(|n| !safe_name(n)) {
+    if zohara.iter().chain(left_to_store).any(|n| !safe_name(n)) {
         return Err("A package name looked wrong, so nothing was changed.".into());
     }
     let mut failures: Vec<String> = Vec::new();
 
     if system {
         let _ = tx.send("Updating the system…".into());
-        let done = if manifest::enabled() { apply_system_pinned(x11_agreed, tx) } else { run_logged(pkexec(&["pacman", "-Syu", "--noconfirm", "--disable-download-timeout"]), tx) };
+        let done = if manifest::enabled() { apply_system_pinned(x11_agreed, left_to_store, tx) } else { run_logged(pkexec(&["pacman", "-Syu", "--noconfirm", "--disable-download-timeout"]), tx) };
         match done {
             Ok(()) => mark_post_update(),
             Err(e) => failures.push(e),
@@ -552,7 +590,9 @@ pub fn parse_pacman_log(text: &str) -> Vec<Transaction> {
 pub fn last_update() -> Option<Transaction> {
     let text = std::fs::read_to_string(PACMAN_LOG).ok()?;
     let all = parse_pacman_log(&text);
-    let idx = all.iter().rposition(|t| !t.upgraded.is_empty())?;
+    // The Store's own app updates are not "the last update" of this page.
+    let facts = ownership::facts(&[]);
+    let idx = all.iter().rposition(|t| t.upgraded.iter().any(|u| !facts.stores(&u.name)))?;
     // Something was downgraded after it: it was already undone.
     if all[idx + 1..].iter().any(|t| t.downgraded > 0) {
         return None;
@@ -1240,6 +1280,19 @@ mod tests {
         assert!(learned_nothing(&s));
         s.zohara.push(PkgUpdate { name: "zohara-a".into(), old: "1".into(), new: "2".into() });
         assert!(!learned_nothing(&s));
+    }
+
+    /// What this computer would be shown. Reads only (private package lists). `cargo test check_here -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn check_here() {
+        let s = check_all();
+        let names = |v: &[PkgUpdate]| v.iter().map(|u| u.name.clone()).collect::<Vec<_>>();
+        println!("errors: {:?}", s.errors);
+        println!("zohara: {:?}", names(&s.zohara));
+        println!("system ({}): {:?}", s.system.len(), names(&s.system));
+        println!("counted apps: {:?}\nforced: {:?}\nleft to the Store: {:?}", s.apps_along, s.forced, s.left_to_store);
+        println!("last update: {:?}", last_update().map(|t| (t.when, t.upgraded.len())));
     }
 
     #[test]

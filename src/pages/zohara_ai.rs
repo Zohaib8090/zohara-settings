@@ -12,8 +12,16 @@ use std::rc::Rc;
 
 /// The page shows where the app can be had: it is installed, the channel's package lists offer it, or this is the alpha
 /// channel. So it appears on beta or stable by itself once the package is published there.
+///
+/// The answer can take most of a second the first time (pacman reads every package list), so do not ask before the window
+/// is on screen: see `visible_at_once`.
 pub fn visible() -> bool {
-    ai::installed() || crate::sysupdate::channel::current() == "alpha" || ai::offered()
+    visible_at_once() || ai::offered()
+}
+
+/// The part of `visible` that costs nothing: true when the page is certain to show, false when pacman has to be asked.
+pub fn visible_at_once() -> bool {
+    ai::installed() || crate::sysupdate::channel::current() == "alpha"
 }
 
 struct Ui {

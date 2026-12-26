@@ -52,6 +52,11 @@ fn is(props: &Props, name: &str) -> bool {
     props.get(name).and_then(|v| bool::try_from(v).ok()).unwrap_or(false)
 }
 
+/// A virtual screen has no refresh rate, and Muffin says "not a number". 0 is what the page leaves out.
+fn rate(hz: f64) -> f64 {
+    if hz.is_finite() { hz } else { 0.0 }
+}
+
 fn read((serial, monitors, logical, props): State) -> Loaded {
     let mut loaded = Loaded {
         serial,
@@ -75,7 +80,7 @@ fn read((serial, monitors, logical, props): State) -> Loaded {
             // 4 to 7 are the same turns, mirrored
             rotation: on.map(|l| l.3 % 4).unwrap_or(0),
             place: on.map(|l| (l.0 as i64, l.1 as i64)).unwrap_or((0, 0)),
-            modes: modes.iter().map(|m| (m.1 as i64, m.2 as i64, m.3)).collect(),
+            modes: modes.iter().map(|m| (m.1 as i64, m.2 as i64, rate(m.3))).collect(),
             name: id.0,
         });
         loaded.modes.push(modes.into_iter().map(|m| m.0).collect());
@@ -152,5 +157,10 @@ mod tests {
         let new = logical(&l.screens, &l.modes);
         assert_eq!(new.len(), 1);
         assert_eq!((new[0].2, new[0].5[0].0.as_str(), new[0].5[0].1.as_str()), (1.25, "eDP-1", "a"));
+    }
+
+    #[test]
+    fn a_screen_without_a_rate_has_none() {
+        assert_eq!((rate(f64::NAN), rate(f64::INFINITY), rate(59.95)), (0.0, 0.0, 59.95));
     }
 }

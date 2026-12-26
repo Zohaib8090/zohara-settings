@@ -160,7 +160,7 @@ fn personalization() -> Vec<Section> {
         choice(
             title,
             "",
-            &[("Workspace overview", "expo"), ("Window overview", "scale"), ("Show the desktop", "desktop")],
+            &[("Nothing", "none"), ("Workspace overview", "expo"), ("Window overview", "scale"), ("Show the desktop", "desktop")],
             Place::GsCorner { corner },
         )
     };
@@ -289,7 +289,7 @@ fn personalization() -> Vec<Section> {
         ),
         section(
             "Corners of the screen",
-            "What a click on the corner does",
+            "What happens when the pointer goes into one",
             vec![corner("Top left", 0), corner("Top right", 1), corner("Bottom left", 2), corner("Bottom right", 3)],
         ),
     ]

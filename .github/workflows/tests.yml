@@ -78,12 +78,3 @@ jobs:
           name: pictures-${{ matrix.desktop }}
           path: pictures
           if-no-files-found: warn
-
-      - name: Show the pictures in the log
-        if: ${{ !cancelled() }}
-        run: |
-          for f in pictures/*.png; do
-            magick "$f" -resize 1000x -quality 55 /tmp/p.jpg
-            echo "PICTURE $(basename "$f" .png)"; base64 -w 4000 /tmp/p.jpg; echo "PICTURE-END"
-          done
-          tail -n 40 pictures/*.log

@@ -398,6 +398,13 @@ mod tests {
                         continue;
                     };
                     rows += 1;
+                    // what the desktop starts with has a name in the list, unless it is the name of something installed
+                    if let Kind::Choice(o) = &r.kind {
+                        let named = o.iter().any(|(l, v)| v.text() != Some(l.as_str()));
+                        if named && old.text().is_some() && !o.iter().any(|(_, v)| v.same(&old)) {
+                            wrong.push(format!("{name}: starts with {old:?}, which is not in the list"));
+                        }
+                    }
                     let tries: Vec<Value> = match &r.kind {
                         Kind::Switch { on, off } => vec![on.clone(), off.clone()],
                         Kind::Choice(o) if o.len() <= 12 => o.iter().map(|(_, v)| v.clone()).collect(),

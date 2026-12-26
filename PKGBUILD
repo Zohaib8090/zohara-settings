@@ -223,6 +223,10 @@ package() {
     "$pkgdir/etc/xdg/autostart/zohara-privacy-indicator.desktop"
 
   # How many computers use Zohara OS: at most one download a day of a fixed file, no personal data (docs/ACTIVE-COUNT.md).
+  # keeps a kernel module with a known security hole from loading until the kernel is fixed
+  install -Dm755 "$startdir/data/zohara-tls-gate" "$pkgdir/usr/lib/zohara/zohara-tls-gate"
+  install -Dm644 "$startdir/data/zohara-tls.conf" "$pkgdir/usr/lib/modprobe.d/zohara-tls.conf"
+
   install -Dm755 "$startdir/data/zohara-active-count" "$pkgdir/usr/lib/zohara/zohara-active-count"
   install -Dm644 "$startdir/data/zohara-active-count.service" "$pkgdir/usr/lib/systemd/system/zohara-active-count.service"
   install -Dm644 "$startdir/data/zohara-active-count.timer" "$pkgdir/usr/lib/systemd/system/zohara-active-count.timer"

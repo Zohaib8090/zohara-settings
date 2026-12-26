@@ -1,0 +1,44 @@
+#!/bin/sh
+# Runs whenever something asks for the kernel module "tls" (data/zohara-tls.conf makes modprobe call this instead).
+#
+# CVE-2026-145930 ("Dirty Wrap"): a bug in that module lets any program on the computer become the administrator. It is fixed
+# in Linux 6.1.195, 6.6.165, 6.12.122, 6.18.68, 7.3.9 and 7.4-rc6. On an older kernel the module is not loaded; on a fixed
+# one it loads as always, so nothing has to be undone after the kernel update.
+#
+# What does not work meanwhile: network bonding (several cables or cards as one), a few server network cards (Mellanox
+# ConnectX, Chelsio, Netronome), NFS over TLS and kernel TLS in web servers. Browsers, HTTPS and VPNs do not use it.
+# To allow the module anyway: an empty file /etc/modprobe.d/zohara-tls.conf (it takes the place of ours), then a restart.
+#
+#   zohara-tls-gate --fixed 7.2.9-zen1-1-zen   exit 0 when that kernel has the fix, 1 when not (used by the tests)
+
+fixed() {
+    release=$1
+    version=${release%%-*}
+    case $release in *-rc*) rc=${release#*-rc}; rc=${rc%%[!0-9]*} ;; *) rc= ;; esac
+    major=${version%%.*}
+    rest=${version#*.}
+    minor=${rest%%.*}
+    case $rest in *.*) patch=${rest#*.} ;; *) patch=0 ;; esac
+    # anything that is not a plain number is not known to be fixed
+    for n in "$major" "$minor" "${patch:=0}"; do case $n in '' | *[!0-9]*) return 1 ;; esac; done
+    if [ "$major" -gt 7 ] || { [ "$major" -eq 7 ] && [ "$minor" -gt 4 ]; }; then return 0; fi
+    case $major.$minor in
+        7.4) [ -z "$rc" ] || [ "$rc" -ge 6 ] ;;
+        7.3) [ -z "$rc" ] && [ "$patch" -ge 9 ] ;;
+        6.18) [ "$patch" -ge 68 ] ;;
+        6.12) [ "$patch" -ge 122 ] ;;
+        6.6) [ "$patch" -ge 165 ] ;;
+        6.1) [ "$patch" -ge 195 ] ;;
+        *) return 1 ;;
+    esac
+}
+
+if [ "$1" = --fixed ]; then
+    fixed "$2"
+    exit
+fi
+if fixed "$(/usr/bin/uname -r)"; then
+    exec /usr/bin/modprobe --ignore-install tls "$@"
+fi
+echo "zohara: the tls module is off on this kernel (CVE-2026-145930); a kernel update brings it back" >&2
+exit 1

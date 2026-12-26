@@ -323,6 +323,7 @@ pub static ENTRIES: &[Entry] = &[
     e!("Double-click interval", "Mouse", "click speed"),
     e!("Web browser", "Default apps", "default browser chrome firefox brave"),
     e!("Email", "Default apps", "mail client"),
+    e!("Calendar", "Default apps", "zohara calendar install ics events appointments schedule reminders"),
     e!("Music", "Default apps", "audio player"),
     e!("Video", "Default apps", "movies player"),
     e!("Photos", "Default apps", "images viewer"),

@@ -44,6 +44,7 @@ pub mod branding;
 pub mod touch_keyboard;
 pub mod wallet;
 pub mod community_apps;
+pub mod calendar_app;
 pub mod web_accounts;
 pub mod windows_apps;
 pub mod windows_menu;

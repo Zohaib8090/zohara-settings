@@ -1,5 +1,5 @@
 //! Default apps: which app opens links, email, folders, pictures, video,
-//! music, text, PDFs and maps, plus the terminal and any other file type.
+//! music, text, PDFs and maps, plus the calendar, the terminal and any other file type.
 //!
 //! Uses GIO's MIME database (`mimeapps.list`, read by Plasma and GTK apps
 //! alike) and also Plasma's own `kdeglobals` keys for the browser and
@@ -11,6 +11,8 @@ use gtk4::gio;
 use gtk4::gio::prelude::*;
 use gtk4::prelude::*;
 use libadwaita as adw;
+
+mod calendar;
 
 struct Category {
     title: &'static str,
@@ -242,6 +244,12 @@ pub fn build() -> gtk4::Widget {
     }
     g.add(&terminal_row());
     root.append(&g);
+
+    let g = adw::PreferencesGroup::new();
+    g.set_title("Calendar");
+    calendar::fill_group(&g);
+    root.append(&g);
+
     root.append(&by_type_group(&root));
 
     scroll.set_child(Some(&root));

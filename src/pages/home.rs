@@ -276,7 +276,10 @@ pub fn build() -> gtk4::Widget {
     });
 
     // 3. Card: Personalize your device
-    let theme_card = build_card("Personalize your device", "Desktop wallpaper, themes, and colors");
+    let theme_card = build_card(
+        "Personalize your device",
+        if crate::backend::desktop_env::plasma_rows() { "Desktop wallpaper, themes, and colors" } else { "The colors of this app" },
+    );
     let theme_inner = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
     theme_inner.set_margin_top(6);
 

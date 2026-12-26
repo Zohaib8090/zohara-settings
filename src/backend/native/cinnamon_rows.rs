@@ -179,7 +179,7 @@ fn personalization() -> Vec<Section> {
                         ("Stretch", "stretched"),
                         ("Centre", "centered"),
                         ("Tile", "wallpaper"),
-                        ("One picture over all screens", "spanned"),
+                        ("Over all screens", "spanned"),
                         ("No picture", "none"),
                     ],
                     gs(BACKGROUND, "picture-options"),
@@ -213,7 +213,7 @@ fn personalization() -> Vec<Section> {
                 choice(
                     "Hide the panel",
                     "",
-                    &[("Never", "false"), ("Always", "true"), ("When a window touches it", "intel")],
+                    &[("Never", "false"), ("Always", "true"), ("Behind a window", "intel")],
                     Place::GsPanels { key: "panels-autohide" },
                 ),
             ],
@@ -227,7 +227,7 @@ fn personalization() -> Vec<Section> {
                     "",
                     &[
                         ("On the right", ":minimize,maximize,close"),
-                        ("On the right, with the window menu", "menu:minimize,maximize,close"),
+                        ("Right, and the menu", "menu:minimize,maximize,close"),
                         ("On the left", "close,minimize,maximize:"),
                         ("Only close", ":close"),
                     ],
@@ -236,7 +236,7 @@ fn personalization() -> Vec<Section> {
                 choice(
                     "A window becomes active",
                     "",
-                    &[("When it is clicked", "click"), ("When the pointer is over it", "sloppy")],
+                    &[("When it is clicked", "click"), ("Under the pointer", "sloppy")],
                     gs(WINDOWS, "focus-mode"),
                 ),
                 choice(
@@ -323,7 +323,7 @@ fn touchpad() -> Vec<Section> {
     let mut rows = vec![choice(
         "Touchpad",
         "",
-        &[("On", "enabled"), ("Off", "disabled"), ("Off while a mouse is plugged in", "disabled-on-external-mouse")],
+        &[("On", "enabled"), ("Off", "disabled"), ("Off with a mouse", "disabled-on-external-mouse")],
         gs(TOUCHPAD, "send-events"),
     )];
     rows.extend(pointer_rows(TOUCHPAD));
@@ -335,7 +335,7 @@ fn touchpad() -> Vec<Section> {
         choice(
             "Right click",
             "",
-            &[("The device's own way", "default"), ("Press the bottom right corner", "areas"), ("Press with two fingers", "fingers"), ("None", "none")],
+            &[("The device's own way", "default"), ("Bottom right corner", "areas"), ("Two fingers", "fingers"), ("None", "none")],
             gs(TOUCHPAD, "click-method"),
         ),
     ]);

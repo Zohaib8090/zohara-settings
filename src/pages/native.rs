@@ -409,7 +409,7 @@ fn font_row(r: Row, value: Value) -> adw::ActionRow {
 fn picture_name(value: &Value) -> String {
     let text = value.text().unwrap_or("");
     let path = if text.contains("://") { gtk4::gio::File::for_uri(text).path().unwrap_or_default() } else { text.into() };
-    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "None chosen".into())
+    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "The one it comes with".into())
 }
 
 fn picture_row(r: Row, value: Value, uri: bool) -> adw::ActionRow {
@@ -692,7 +692,7 @@ mod tests {
     fn a_picture_is_called_by_its_name() {
         assert_eq!(picture_name(&"/home/me/Pictures/sea.jpg".into()), "sea.jpg");
         assert_eq!(picture_name(&"file:///home/me/My%20Pictures/the%20sea.jpg".into()), "the sea.jpg");
-        assert_eq!(picture_name(&"".into()), "None chosen");
+        assert_eq!(picture_name(&"".into()), "The one it comes with");
     }
 
     #[test]

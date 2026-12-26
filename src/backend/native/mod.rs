@@ -301,6 +301,19 @@ mod tests {
     }
 
     #[test]
+    fn a_choice_can_be_read_whole() {
+        for d in OTHERS {
+            for r in PAGES.iter().flat_map(|p| sections(d, p)).flat_map(|s| s.rows) {
+                let Kind::Choice(options) = &r.kind else { continue };
+                // the row cuts off what is longer. The names of installed themes are what they are
+                for (label, value) in options.iter().filter(|(l, v)| v.text() != Some(l.as_str())) {
+                    assert!(label.chars().count() <= 22, "{d:?} {}: {label} ({value:?})", r.title);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_value_a_desktop_starts_with_fits_its_row() {
         for d in OTHERS {
             for page in PAGES {

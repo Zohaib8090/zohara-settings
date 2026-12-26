@@ -4,9 +4,14 @@
 # usage: tests/native-pictures.sh PROGRAM FOLDER xfce|cinnamon|zohara
 set -u
 program=$(readlink -f "$1")
-mkdir -p "$2"
-out=$(readlink -f "$2")
+out=$(mktemp -d)
 here=$(cd "$(dirname "$0")/.." && pwd)
+
+# a normal user and a system bus, as on a real computer: Cinnamon does not start without them
+useradd -m tester 2>/dev/null
+mkdir -p /run/dbus
+dbus-uuidgen --ensure
+[ -S /run/dbus/system_bus_socket ] || dbus-daemon --system --fork
 
 # as the package installs it
 install -Dm755 "$program" /usr/bin/zohara-settings
@@ -23,11 +28,13 @@ session() {
     mkdir -m700 "$XDG_RUNTIME_DIR"
     mkdir -p "$XDG_CONFIG_HOME/zohara"
     [ "$name" != zohara ] || zohara_files
+    chmod 777 "$out"
+    chown -R tester: "$HOME"
     Xvfb "$display" -screen 0 1280x1700x24 +extension RANDR > /dev/null 2>&1 &
     local x=$!
     sleep 2
     export start out name here
-    timeout 420 dbus-run-session -- bash -lc '
+    timeout 420 runuser -u tester -- dbus-run-session -- bash -lc '
         . /etc/profile.d/zohara-desktop-settings.sh
         shot() { import -window root "$out/$name-$1.png" 2>/dev/null || echo "no picture of $1"; }
         if [ -n "$start" ]; then $start > "$out/$name-session.log" 2>&1 & sleep 25; shot 00-desktop; fi
@@ -49,6 +56,13 @@ session() {
             sleep 4
             shot "$(printf %02d $n)-$(echo "$page" | tr "A-Z &" "a-z--" | tr -s -)"
         done
+        # the end of the longest page, and the shortcuts window
+        zohara-settings --page Personalization; sleep 2
+        xdotool mousemove 800 700; for s in $(seq 1 60); do xdotool click 5; done; sleep 1
+        shot 20-personalization-end
+        zohara-settings --page Keyboard; sleep 2
+        xdotool mousemove 740 235 click 1; sleep 3
+        shot 21-shortcuts
     ' || echo "$name: ended with $?"
     kill "$x" 2>/dev/null
     wait "$x" 2>/dev/null
@@ -70,4 +84,6 @@ case $3 in
     cinnamon) session cinnamon X-Cinnamon :92 cinnamon-session-cinnamon ;;
     zohara) session zohara Zohara :93 "" ;;
 esac
-find "$out" -name '*.png' | wc -l
+mkdir -p "$2"
+cp "$out"/* "$2"
+ls "$2" | grep -c png

@@ -179,7 +179,7 @@ fn personalization() -> Vec<Section> {
                 names("Window theme", "", installed::xfwm(), "Default", wm("theme", "string", "Default")),
                 names("Icons", "", installed::icons(), "Adwaita", xf("xsettings", "/Net/IconThemeName", "string", "Adwaita")),
                 names("Pointer", "", installed::pointers(), "Adwaita", xf("xsettings", "/Gtk/CursorThemeName", "string", "Adwaita")),
-                number("Pointer size", "", (16.0, 96.0, 8.0), xf("xsettings", "/Gtk/CursorThemeSize", "int", 24i64)),
+                number("Pointer size", "0 is the usual size", (16.0, 96.0, 8.0), xf("xsettings", "/Gtk/CursorThemeSize", "int", 24i64)),
                 row("Font", "", Kind::Font, xf("xsettings", "/Gtk/FontName", "string", "Sans 10")),
                 row("Font for code", "", Kind::Font, xf("xsettings", "/Gtk/MonospaceFontName", "string", "Monospace 10")),
                 row("Font of window titles", "", Kind::Font, wm("title_font", "string", "Sans Bold 9")),
@@ -199,7 +199,7 @@ fn personalization() -> Vec<Section> {
                     "Buttons",
                     "",
                     &[
-                        ("On the right, with the window menu", "O|SHMC"),
+                        ("Right, and the menu", "O|SHMC"),
                         ("On the right", "|HMC"),
                         ("On the left", "CHM|"),
                         ("Only close", "|C"),
@@ -209,7 +209,7 @@ fn personalization() -> Vec<Section> {
                 choice(
                     "A window becomes active",
                     "",
-                    &[("When it is clicked", true), ("When the pointer is over it", false)],
+                    &[("When it is clicked", true), ("Under the pointer", false)],
                     wm("click_to_focus", "bool", true),
                 ),
                 switch("Come to the front when active", "", wm("raise_on_focus", "bool", false)),

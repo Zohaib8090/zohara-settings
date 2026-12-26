@@ -13,7 +13,7 @@ tools are installed next to the others, so before this the pages wrote Plasma's 
 3. The desktop's own program among this person's processes (`plasmashell`, `cinnamon`, `xfce4-session`, `zohara-session`).
    Two of them at once (two consoles) tell nothing.
 
-About shows the answer in its "Desktop" row. In Plasma the pages are what they were. In a desktop that is none of the four they
+About shows the answer in its "Desktop environment" row. In Plasma the pages are what they were. In a desktop that is none of the four they
 are too.
 
 ## How a page manages another desktop

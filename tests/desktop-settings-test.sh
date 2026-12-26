@@ -68,6 +68,8 @@ for f in /usr/share/applications/cinnamon-settings*.desktop /usr/share/applicati
     [ ! -e "$f" ] || [ -e "$M/cinnamon/applications/${f##*/}" ] || missing="$missing ${f##*/}"
 done
 for f in $(grep -l 'X-XFCE-SettingsDialog\|Exec=xfce4-settings' /usr/share/applications/*.desktop 2>/dev/null); do
+    # the preferences of the file manager and of the terminal belong to those programs and stay
+    case ${f##*/} in thunar-*|xfce4-terminal-*) continue ;; esac
     [ -e "$M/xfce/applications/${f##*/}" ] || missing="$missing ${f##*/}"
 done
 [ -z "$missing" ] || fail "settings entries that would still show:$missing"

@@ -37,7 +37,10 @@ cinnamon cinnamon-settings-workspaces cinnamon-settings workspaces
 cinnamon cinnamon-color-panel cinnamon-settings color
 cinnamon cinnamon-network-panel cinnamon-settings network
 cinnamon cinnamon-wacom-panel cinnamon-settings wacom
+cinnamon cinnamon-display-panel cinnamon-settings display
+cinnamon cinnamon-settings-universal-access cinnamon-settings universal-access
 xfce xfce4-settings-manager xfce4-settings-manager
+xfce xfce-settings-manager xfce4-settings-manager
 xfce xfce4-appearance-settings xfce4-appearance-settings
 xfce xfce-ui-settings xfce4-appearance-settings
 xfce xfce4-display-settings xfce4-display-settings

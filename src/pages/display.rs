@@ -224,6 +224,7 @@ fn parse_kscreen(v: &serde_json::Value) -> Vec<DisplayOutput> {
                     enabled: enabled_of(o),
                     primary: enabled_of(o) && o["priority"].as_i64() == Some(1),
                     mirror_of: None,
+                    ..Default::default()
                 },
             ))
         })

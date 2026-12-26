@@ -44,6 +44,7 @@ jobs:
           sh tests/desktop-settings-test.sh
 
       - name: The code's own tests
+        if: ${{ !cancelled() }}
         run: cargo test --locked 2>&1 | tee /tmp/tests.txt; exit "${PIPESTATUS[0]}"
         shell: bash
 

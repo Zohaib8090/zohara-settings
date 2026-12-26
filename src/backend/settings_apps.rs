@@ -73,7 +73,7 @@ pub fn page_for(command: &str, args: &[String]) -> Option<&'static str> {
 
 fn cinnamon_module(module: &str) -> Option<&'static str> {
     Some(match module {
-        "accessibility" => "Accessibility",
+        "accessibility" | "universal-access" => "Accessibility",
         "backgrounds" | "effects" | "fonts" | "hotcorner" | "themes" | "windows" | "workspaces" => "Personalization",
         "calendar" => "Time & language",
         "default" => "Default apps",

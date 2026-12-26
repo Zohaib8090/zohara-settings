@@ -284,6 +284,7 @@ fn autologin_user() -> Option<String> {
 fn signin_group(me: &User, page: &gtk4::Box) -> adw::PreferencesGroup {
     let g = adw::PreferencesGroup::new();
     g.set_title("Sign-in options");
+    let plasma = crate::backend::desktop_env::plasma_rows();
 
     let wake = adw::SwitchRow::new();
     wake.set_title("Require password after sleep");
@@ -293,7 +294,9 @@ fn signin_group(me: &User, page: &gtk4::Box) -> adw::PreferencesGroup {
         let v = if r.is_active() { "true" } else { "false" };
         kconfig::spawn(move || kconfig::write("kscreenlockerrc", &["Daemon"], "LockOnResume", v));
     });
-    g.add(&wake);
+    if plasma {
+        g.add(&wake);
+    }
 
     const MINUTES: [u32; 6] = [1, 2, 5, 10, 15, 30];
     let auto = adw::ComboRow::new();
@@ -316,7 +319,9 @@ fn signin_group(me: &User, page: &gtk4::Box) -> adw::PreferencesGroup {
             }
         });
     });
-    g.add(&auto);
+    if plasma {
+        g.add(&auto);
+    }
 
     let al = adw::SwitchRow::new();
     al.set_title("Sign in automatically");
@@ -336,6 +341,7 @@ fn signin_group(me: &User, page: &gtk4::Box) -> adw::PreferencesGroup {
                     // the desktop in use now, which is what the person expects to sign in to. Other settings files can
                     // name a session too and win over this one, so in Plasma or Zohara they are pointed the same way
                     let desktop = crate::backend::desktop_session::known();
+                    let entry = crate::backend::desktop_env::sign_in_entry(&std::env::var("DESKTOP_SESSION").unwrap_or_default(), crate::backend::desktop_env::current());
                     let me = std::env::current_exe().ok().filter(|_| desktop.is_some());
                     let me = me.map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
                     pkexec_sh(
@@ -343,7 +349,7 @@ fn signin_group(me: &User, page: &gtk4::Box) -> adw::PreferencesGroup {
                             "mkdir -p /etc/sddm.conf.d && printf '[Autologin]\\nUser=%s\\nSession=%s\\n' \"$1\" \"$2\" > {AUTOLOGIN_CONF} \
                              && {{ [ -z \"$3\" ] || \"$3\" --use-desktop \"$2\" >/dev/null; }}"
                         ),
-                        &[&name, desktop.unwrap_or(crate::backend::desktop_session::Desktop::Plasma).id(), &me],
+                        &[&name, desktop.map(|d| d.id()).unwrap_or(&entry), &me],
                         None,
                     )
                 } else {
@@ -649,6 +655,9 @@ pub fn build() -> gtk4::Widget {
                 if let Some(me) = users.iter().find(|u| u.name == me_name) {
                     content.append(&me_group(me, &root));
                     content.append(&signin_group(me, &root));
+                    if let Some(d) = crate::backend::desktop_env::other_than_plasma() {
+                        content.append(&super::native::sections(d, "Accounts"));
+                    }
                 }
                 let others = adw::PreferencesGroup::new();
                 others.set_title("Other users");

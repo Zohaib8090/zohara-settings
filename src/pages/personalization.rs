@@ -14,6 +14,14 @@ use std::process::Command;
 use crate::theme;
 
 pub fn build() -> gtk4::Widget {
+    if let Some(d) = crate::backend::desktop_env::other_than_plasma() {
+        let desktop = build_action_row("Desktop", "Which one starts at the next sign-in", "preferences-desktop-symbolic");
+        desktop.connect_activated(super::desktop_session::open);
+        desktop.set_visible(crate::backend::desktop_session::offered());
+        let lighting = build_action_row("Dynamic Lighting", "Connected RGB devices, effects, app settings", "weather-clear-symbolic");
+        lighting.connect_activated(super::lighting::open);
+        return super::native::personalization(d, &[desktop.upcast(), lighting.upcast()]);
+    }
     let current = std::rc::Rc::new(std::cell::RefCell::new(theme::load()));
     let scroll = gtk4::ScrolledWindow::builder()
         .hscrollbar_policy(gtk4::PolicyType::Never)

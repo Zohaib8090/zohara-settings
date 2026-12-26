@@ -228,6 +228,10 @@ package() {
   install -Dm644 "$startdir/data/zohara-active-count.timer" "$pkgdir/usr/lib/systemd/system/zohara-active-count.timer"
   install -Dm644 "$startdir/docs/ACTIVE-COUNT.md" "$pkgdir/usr/share/doc/zohara-settings/ACTIVE-COUNT.md"
 
+  # Cinnamon and Xfce: this app stands in for their settings programs (docs/EVERY-DESKTOP.md). Their own files are not touched.
+  sh "$startdir/data/desktop-settings/install-files" "$pkgdir"
+  install -Dm644 "$startdir/docs/EVERY-DESKTOP.md" "$pkgdir/usr/share/doc/zohara-settings/EVERY-DESKTOP.md"
+
   # License
   if [ -f "$startdir/LICENSE" ]; then
     install -Dm644 "$startdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

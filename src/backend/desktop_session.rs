@@ -121,14 +121,12 @@ pub fn choose(d: Desktop) -> Result<(), String> {
 
 /// The desktop in use, from `XDG_CURRENT_DESKTOP`; `None` for one that is neither (Cinnamon, Xfce).
 pub fn known_from(current_desktop: &str) -> Option<Desktop> {
+    use crate::backend::desktop_env::{from_names, Desktop as Env};
     // the Zohara start script sets it, also when started by hand
-    let names: Vec<String> = current_desktop.split(':').map(str::to_ascii_lowercase).collect();
-    if names.iter().any(|n| n == "zohara") {
-        Some(Desktop::Zohara)
-    } else if names.iter().any(|n| n == "kde") {
-        Some(Desktop::Plasma)
-    } else {
-        None
+    match from_names(current_desktop)? {
+        Env::Zohara => Some(Desktop::Zohara),
+        Env::Plasma => Some(Desktop::Plasma),
+        Env::Cinnamon | Env::Xfce => None,
     }
 }
 

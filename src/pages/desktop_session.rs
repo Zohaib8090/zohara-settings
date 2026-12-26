@@ -38,7 +38,7 @@ pub fn open(parent_row: &adw::ActionRow) {
     let choice = adw::PreferencesGroup::new();
     choice.set_title("At the next sign-in");
     choice.set_description(Some("Your files and programs are the same in both. Nothing changes until you sign out or restart."));
-    choice.add(&text_row("In use now", session::known().map(Desktop::title).unwrap_or("Another desktop")));
+    choice.add(&text_row("In use now", crate::backend::desktop_env::current().map(|d| d.title()).unwrap_or("Another desktop")));
 
     let row = adw::ComboRow::new();
     row.set_title("Desktop");

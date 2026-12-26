@@ -193,6 +193,8 @@ fn speech_group() -> adw::PreferencesGroup {
         "The Orca screen reader is not installed"
     });
     reader.add_prefix(&gtk4::Image::from_icon_name("preferences-desktop-accessibility-symbolic"));
+    // Cinnamon has its own switch for it above; the others do not start it by themselves
+    reader.set_visible(crate::backend::desktop_env::plasma_rows());
     reader.set_active(has_orca && screen_reader_on());
     reader.set_sensitive(has_orca);
     reader.connect_active_notify(|r| {
@@ -335,6 +337,14 @@ fn voice_typing_group() -> adw::PreferencesGroup {
     g
 }
 
+/// The key that starts voice typing is one of Plasma's shortcuts, so a switch here would do nothing.
+fn voice_typing_elsewhere() -> adw::PreferencesGroup {
+    let g = adw::PreferencesGroup::new();
+    g.set_title("Voice typing");
+    g.add(&super::native::text_row("Only in Plasma for now", "Its key is one of Plasma's shortcuts. Your settings for it are kept"));
+    g
+}
+
 pub fn build() -> gtk4::Widget {
     let scroll = gtk4::ScrolledWindow::builder()
         .hscrollbar_policy(gtk4::PolicyType::Never)
@@ -355,7 +365,11 @@ pub fn build() -> gtk4::Widget {
             .build(),
     );
 
-    if !kconfig::available() {
+    if let Some(d) = crate::backend::desktop_env::other_than_plasma() {
+        root.append(&super::native::sections(d, "Accessibility"));
+        root.append(&speech_group());
+        root.append(&voice_typing_elsewhere());
+    } else if !kconfig::available() {
         root.append(
             &adw::StatusPage::builder()
                 .icon_name("dialog-information-symbolic")

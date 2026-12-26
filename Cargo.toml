@@ -24,6 +24,8 @@ tokio = { version = "1", features = ["full"] }
 # Serialization for JSON parsing (pacman -Qi output, etc.)
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Changes one key of a settings file and leaves the comments and the rest of it alone.
+toml_edit = "0.25"
 log = "0.4"
 # Checks the signature on the update approval list (the same minisign format the pipeline signs with).
 minisign-verify = "0.2"

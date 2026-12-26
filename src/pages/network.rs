@@ -243,7 +243,16 @@ pub fn build() -> gtk4::Widget {
     root_box.append(&super::network_extra::radios_group(&root_box));
     root_box.append(&super::network_extra::vpn_group(&root_box));
     root_box.append(&super::speedtest::group());
-    root_box.append(&super::network_extra::proxy_group());
+    match crate::backend::desktop_env::other_than_plasma() {
+        None => root_box.append(&super::network_extra::proxy_group()),
+        Some(d) if !crate::backend::native::sections(d, "Network & internet").is_empty() => root_box.append(&super::native::sections(d, "Network & internet")),
+        Some(d) => {
+            let g = adw::PreferencesGroup::new();
+            g.set_title("Proxy");
+            g.add(&super::native::text_row(&format!("{} has no proxy setting", d.title()), "Browsers and other programs that use one have it in their own settings"));
+            root_box.append(&g);
+        }
+    }
     root_box.append(&super::network_extra::adapters_group());
     scroll.set_child(Some(&root_box));
     scroll.upcast()

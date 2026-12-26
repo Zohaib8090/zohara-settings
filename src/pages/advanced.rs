@@ -179,6 +179,15 @@ pub fn build() -> gtk4::Widget {
         rows.append(&svc);
     }
 
+    let env = crate::backend::desktop_env::current();
+    add_info_row(&hw_group, "Desktop", env.map(|d| d.title()).unwrap_or("Not one that Zohara knows"));
+    // Plasma's own panel would change a desktop that is not on the screen
+    if !crate::backend::desktop_env::plasma_rows() {
+        root.append(&rows);
+        scroll.set_child(Some(&root));
+        return scroll.upcast();
+    }
+
     // 3. Power-user escape hatch: open KDE/Plasma full settings
     let more = adw::PreferencesGroup::builder()
         .title("More settings")

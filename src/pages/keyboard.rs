@@ -7,6 +7,7 @@
 use adw::prelude::*;
 use gtk4::prelude::*;
 use libadwaita as adw;
+use crate::backend::{desktop_env, native::keys, worker::in_background};
 use std::cell::RefCell;
 use std::process::Command;
 use std::rc::Rc;
@@ -92,6 +93,10 @@ struct Layouts {
 
 impl Layouts {
     fn load() -> Self {
+        if let Some(d) = desktop_env::other_than_plasma() {
+            let (codes, variants) = keys::layouts(d).unwrap_or_default().into_iter().unzip();
+            return Layouts { codes, variants };
+        }
         let codes: Vec<String> =
             split_list(kread("kxkbrc", "Layout", "LayoutList")).into_iter().filter(|c| !c.is_empty()).collect();
         let mut variants = split_list(kread("kxkbrc", "Layout", "VariantList"));
@@ -99,7 +104,20 @@ impl Layouts {
         Layouts { codes, variants }
     }
 
-    fn save(&self) {
+    /// `failed` hears why the desktop did not take them.
+    fn save(&self, failed: impl Fn(&str) + 'static) {
+        if let Some(d) = desktop_env::other_than_plasma() {
+            let all: Vec<(String, String)> = self.codes.iter().cloned().zip(self.variants.iter().cloned()).collect();
+            in_background(
+                move || keys::save_layouts(d, &all),
+                move |r| {
+                    if let Err(e) = r {
+                        failed(&e);
+                    }
+                },
+            );
+            return;
+        }
         write_and_reload(vec![
             ("kxkbrc", "Layout", "Use", "true".into()),
             ("kxkbrc", "Layout", "LayoutList", self.codes.join(",")),
@@ -142,7 +160,7 @@ fn rebuild_layout_rows(
                     let mut st = state2.borrow_mut();
                     st.codes.remove(i);
                     st.variants.remove(i);
-                    st.save();
+                    st.save(say_in(&group2));
                 }
                 rebuild_layout_rows(&group2, &rows2, &state2, &names2);
             });
@@ -153,10 +171,24 @@ fn rebuild_layout_rows(
     }
 }
 
+/// The reason a change of the layouts was not taken, under the heading.
+fn say_in(group: &adw::PreferencesGroup) -> impl Fn(&str) + 'static {
+    let group = group.downgrade();
+    move |e| {
+        if let Some(g) = group.upgrade() {
+            g.set_description(Some(&format!("Couldn't change them. {e}")));
+        }
+    }
+}
+
 fn build_layouts_group() -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::new();
     group.set_title("Keyboard layouts");
-    group.set_description(Some("Switch between layouts with Meta+Alt+K"));
+    group.set_description(Some(if desktop_env::plasma_rows() {
+        "Switch between layouts with Meta+Alt+K"
+    } else {
+        "The keys that switch between them are in Keyboard shortcuts"
+    }));
 
     let names = Rc::new(available_layouts());
     let state = Rc::new(RefCell::new(Layouts::load()));
@@ -206,7 +238,7 @@ fn build_layouts_group() -> adw::PreferencesGroup {
                 }
                 st.codes.push(code.clone());
                 st.variants.push(String::new());
-                st.save();
+                st.save(say_in(&group));
             }
             rebuild_layout_rows(&group, &rows, &state, &names);
         });
@@ -277,7 +309,10 @@ fn build_shortcuts_group() -> adw::PreferencesGroup {
     row.add_prefix(&gtk4::Image::from_icon_name("preferences-desktop-keyboard-shortcuts-symbolic"));
     row.add_suffix(&gtk4::Image::from_icon_name("go-next-symbolic"));
     row.set_activatable(true);
-    row.connect_activated(|r| super::shortcuts::open(r.upcast_ref()));
+    row.connect_activated(|r| match desktop_env::other_than_plasma() {
+        Some(d) => super::native::open_shortcuts(r.upcast_ref(), d),
+        None => super::shortcuts::open(r.upcast_ref()),
+    });
     group.add(&row);
     group
 }
@@ -303,7 +338,10 @@ pub fn build() -> gtk4::Widget {
     );
 
     root.append(&build_shortcuts_group());
-    root.append(&build_typing_group());
+    match desktop_env::other_than_plasma() {
+        Some(d) => root.append(&super::native::sections(d, "Keyboard")),
+        None => root.append(&build_typing_group()),
+    }
     root.append(&build_layouts_group());
 
     scroll.set_child(Some(&root));

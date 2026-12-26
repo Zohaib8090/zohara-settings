@@ -630,6 +630,7 @@ fn indicators_group() -> adw::PreferencesGroup {
             pi::set_plasma_indicators_hidden(v);
         });
     });
+    hide.set_visible(crate::backend::desktop_env::plasma_rows());
     g.add(&hide);
 
     // The tray program starts at sign-in; offer to start it if it isn't running.
@@ -836,8 +837,14 @@ pub fn build() -> gtk4::Widget {
     root.append(&super::app_overview::group());
     root.append(&indicators_group());
     root.append(&activity_group());
-    root.append(&search_group());
-    if kconfig::available() {
+    // the file index is for Plasma's launcher and file manager
+    let other = crate::backend::desktop_env::other_than_plasma();
+    match other {
+        Some(d) if !crate::backend::native::sections(d, "Privacy & security").is_empty() => root.append(&super::native::sections(d, "Privacy & security")),
+        Some(_) => {}
+        None => root.append(&search_group()),
+    }
+    if other.is_none() && kconfig::available() {
         root.append(&feedback_group());
     }
 

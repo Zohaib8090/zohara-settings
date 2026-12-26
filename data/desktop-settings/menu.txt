@@ -1,0 +1,66 @@
+# Menu entries of Cinnamon's and Xfce's settings programs that do not show while Zohara Settings stands in for them: the
+# desktop, the entry and its command. The first of each desktop is its main one: it stays, and is Zohara Settings. Xfce's have an older and a newer
+# name; an entry nobody has does nothing.
+cinnamon cinnamon-settings cinnamon-settings
+cinnamon cinnamon-settings-accessibility cinnamon-settings accessibility
+cinnamon cinnamon-settings-actions cinnamon-settings actions
+cinnamon cinnamon-settings-applets cinnamon-settings applets
+cinnamon cinnamon-settings-backgrounds cinnamon-settings backgrounds
+cinnamon cinnamon-settings-calendar cinnamon-settings calendar
+cinnamon cinnamon-settings-default cinnamon-settings default
+cinnamon cinnamon-settings-desklets cinnamon-settings desklets
+cinnamon cinnamon-settings-desktop cinnamon-settings desktop
+cinnamon cinnamon-settings-display cinnamon-settings display
+cinnamon cinnamon-settings-effects cinnamon-settings effects
+cinnamon cinnamon-settings-extensions cinnamon-settings extensions
+cinnamon cinnamon-settings-fonts cinnamon-settings fonts
+cinnamon cinnamon-settings-general cinnamon-settings general
+cinnamon cinnamon-settings-gestures cinnamon-settings gestures
+cinnamon cinnamon-settings-hotcorner cinnamon-settings hotcorner
+cinnamon cinnamon-settings-info cinnamon-settings info
+cinnamon cinnamon-settings-keyboard cinnamon-settings keyboard
+cinnamon cinnamon-settings-mouse cinnamon-settings mouse
+cinnamon cinnamon-settings-nightlight cinnamon-settings nightlight
+cinnamon cinnamon-settings-notifications cinnamon-settings notifications
+cinnamon cinnamon-settings-panel cinnamon-settings panel
+cinnamon cinnamon-settings-power cinnamon-settings power
+cinnamon cinnamon-settings-privacy cinnamon-settings privacy
+cinnamon cinnamon-settings-screensaver cinnamon-settings screensaver
+cinnamon cinnamon-settings-sound cinnamon-settings sound
+cinnamon cinnamon-settings-startup cinnamon-settings startup
+cinnamon cinnamon-settings-themes cinnamon-settings themes
+cinnamon cinnamon-settings-thunderbolt cinnamon-settings thunderbolt
+cinnamon cinnamon-settings-user cinnamon-settings user
+cinnamon cinnamon-settings-users cinnamon-settings-users
+cinnamon cinnamon-settings-windows cinnamon-settings windows
+cinnamon cinnamon-settings-workspaces cinnamon-settings workspaces
+cinnamon cinnamon-color-panel cinnamon-settings color
+cinnamon cinnamon-network-panel cinnamon-settings network
+cinnamon cinnamon-wacom-panel cinnamon-settings wacom
+xfce xfce4-settings-manager xfce4-settings-manager
+xfce xfce4-appearance-settings xfce4-appearance-settings
+xfce xfce-ui-settings xfce4-appearance-settings
+xfce xfce4-display-settings xfce4-display-settings
+xfce xfce-display-settings xfce4-display-settings
+xfce xfce4-keyboard-settings xfce4-keyboard-settings
+xfce xfce-keyboard-settings xfce4-keyboard-settings
+xfce xfce4-mouse-settings xfce4-mouse-settings
+xfce xfce-mouse-settings xfce4-mouse-settings
+xfce xfce4-accessibility-settings xfce4-accessibility-settings
+xfce xfce4-color-settings xfce4-color-settings
+xfce xfce4-mime-settings xfce4-mime-settings
+xfce xfce4-settings-editor xfce4-settings-editor
+xfce xfwm4-settings xfwm4-settings
+xfce xfce-wm-settings xfwm4-settings
+xfce xfwm4-tweaks-settings xfwm4-tweaks-settings
+xfce xfce-wmtweaks-settings xfwm4-tweaks-settings
+xfce xfwm4-workspace-settings xfwm4-workspace-settings
+xfce xfce-workspaces-settings xfwm4-workspace-settings
+xfce xfdesktop-settings xfdesktop-settings
+xfce xfce-backdrop-settings xfdesktop-settings
+xfce xfce4-power-manager-settings xfce4-power-manager-settings
+xfce xfce4-notifyd-config xfce4-notifyd-config
+xfce xfce4-screensaver-preferences xfce4-screensaver-preferences
+xfce xfce4-session-settings xfce4-session-settings
+xfce xfce-session-settings xfce4-session-settings
+xfce panel-preferences xfce4-panel --preferences

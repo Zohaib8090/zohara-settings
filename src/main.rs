@@ -67,6 +67,15 @@ fn main() -> glib::ExitCode {
         let file = args.get(i + 1).cloned().unwrap_or_default();
         std::process::exit(pages::my_games::add_from_file_manager(&file));
     }
+    // The page that stands in for a settings program of Cinnamon or Xfce (data/desktop-settings/settings-command)
+    if let Some(i) = args.iter().position(|a| a == "--settings-app") {
+        let command = args.get(i + 1).cloned().unwrap_or_default();
+        match backend::settings_apps::page_for(&command, args.get(i + 2..).unwrap_or_default()) {
+            Some(page) => println!("{page}"),
+            None => std::process::exit(1),
+        }
+        std::process::exit(0);
+    }
     // Background health check (systemd user timer): no window, just notify.
     if args.iter().any(|a| a == "--health-check") {
         std::process::exit(backend::health::background_check());
@@ -846,6 +855,26 @@ mod tests {
             // Every page, including hidden ones (Display, Sound, ...), can itself be found.
             assert!(search::ENTRIES.iter().any(|e| e.title == p.label && e.page == p.label), "page '{}' cannot be found by search", p.label);
         }
+    }
+
+    #[test]
+    fn search_on_another_desktop_finds_its_rows_and_not_plasmas() {
+        use backend::desktop_env::Desktop;
+        for d in [Desktop::Cinnamon, Desktop::Xfce, Desktop::Zohara] {
+            let all: &'static [search::Entry] = search::entries_for(Some(d)).leak();
+            let top = |q: &str| search::find(all, q, 8).into_iter().map(|e| (e.title, e.page)).collect::<Vec<_>>();
+            assert!(top("sticky").contains(&("Sticky keys", "Accessibility")), "{d:?}");
+            assert!(top("turn the screen off").iter().any(|(_, p)| *p == "Power & battery"), "{d:?}");
+            assert!(top("desktop cube").is_empty(), "{d:?}: only Plasma has it");
+            assert_eq!(top("wifi")[0].0, "Wi-Fi", "what is the same everywhere stays");
+            for e in all {
+                assert!(PAGES.iter().any(|p| p.label == e.page), "{}", e.page);
+            }
+            for (i, e) in all.iter().enumerate() {
+                assert!(!all[..i].iter().any(|o| o.title == e.title && o.page == e.page), "{d:?}: {} twice on {}", e.title, e.page);
+            }
+        }
+        assert_eq!(search::entries_for(None).len(), search::ENTRIES.len());
     }
 
     #[test]

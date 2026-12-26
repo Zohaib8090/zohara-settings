@@ -1,0 +1,70 @@
+name: Tests
+
+# Runs the tests of a branch before it goes to main: the code's own tests, the shell tests, and the rows for Cinnamon and Xfce
+# against those desktops' real packages. It also takes pictures of the pages as each desktop would show them. It publishes
+# nothing: build.yml makes the package, and publish-alpha.yml only listens to that one, on main.
+
+on:
+  push:
+    branches-ignore: [main, beta, stable]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    container:
+      image: mirror.gcr.io/library/archlinux:latest
+    permissions:
+      contents: read
+    steps:
+      - name: Install what the tests need
+        run: |
+          # the same Arch day as build.yml
+          D=$(curl -fsSL https://raw.githubusercontent.com/Zohaib8090/zohara-pipeline/main/manifest.json | sed -n 's/.*"approved_date": *"\([0-9/]*\)".*/\1/p')
+          [ -n "$D" ] || { echo "::error::could not read approved_date from zohara-pipeline"; exit 1; }
+          echo "Server = https://archive.archlinux.org/repos/$D/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist
+          retry() { n=0; until "$@"; do n=$((n + 1)); [ "$n" -ge 5 ] && return 1; echo "::warning::download failed, trying again ($n/5)"; sleep 20; done; }
+          retry pacman -Syuu --noconfirm
+          retry pacman -S --noconfirm --needed \
+            base-devel git rust gtk4 libadwaita dbus pkgconf desktop-file-utils \
+            cinnamon xfce4 xfce4-notifyd xfce4-screensaver \
+            xorg-server-xvfb xorg-xrandr xdotool imagemagick ttf-dejavu adwaita-icon-theme
+
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Shell tests
+        run: |
+          sh tests/test-wifi-resume.sh
+          sh tests/active-count-test.sh
+          sh tests/desktop-settings-test.sh
+
+      - name: The code's own tests
+        run: cargo test --locked 2>&1 | tee /tmp/tests.txt; exit "${PIPESTATUS[0]}"
+        shell: bash
+
+      - name: Every Cinnamon row against the real Cinnamon
+        if: ${{ !cancelled() }}
+        env: { NATIVE_DESKTOP: cinnamon, GSETTINGS_BACKEND: keyfile }
+        run: dbus-run-session -- cargo test --locked live_every_row -- --ignored --nocapture && dbus-run-session -- cargo test --locked live_shortcuts -- --ignored --nocapture
+
+      - name: Every Xfce row against the real Xfce
+        if: ${{ !cancelled() }}
+        env: { NATIVE_DESKTOP: xfce }
+        run: dbus-run-session -- cargo test --locked live_every_row -- --ignored --nocapture
+
+      - name: Pictures of the pages in each desktop
+        if: ${{ !cancelled() }}
+        run: cargo build --locked && bash tests/native-pictures.sh target/debug/zohara-settings pictures
+
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures
+          path: pictures
+          if-no-files-found: warn

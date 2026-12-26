@@ -6,6 +6,8 @@
 //!     Wayland Plasma sessions and is the one that ships on Zohara OS.
 //!   * wlr-randr --json: wlroots compositors (Sway, Hyprland, ...).
 //!   * xrandr --verbose: plain X11, best-effort text parse.
+//! In Cinnamon, Xfce and Zohara's own desktop the screens come from that desktop (`backend::native::screens`): Plasma's tools
+//! are installed there too, but what they change is not kept.
 //!
 //! Every control is initialised from the display's real current state before
 //! its change handler is connected, so opening the page never re-applies
@@ -14,7 +16,9 @@
 use adw::prelude::*;
 use gtk4::prelude::*;
 use libadwaita as adw;
+use crate::backend::desktop_env::{self, Desktop};
 use crate::backend::display_extras as ex;
+use crate::backend::native::screens;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::process::Command;
@@ -25,6 +29,8 @@ enum Backend {
     Kscreen,
     Wlr,
     Xrandr,
+    /// The desktop in use, when it is not Plasma.
+    Native(Desktop),
 }
 
 struct Mode {
@@ -55,6 +61,49 @@ struct DisplayOutput {
     mirror_of: Option<String>,
     /// The monitor's own name from its EDID ("DELL U2723QE"), when it can be read.
     model: Option<String>,
+    /// The sizes this desktop can show it at; empty: the usual ones.
+    scales: Vec<f64>,
+}
+
+fn from_native(s: screens::Screen) -> DisplayOutput {
+    DisplayOutput {
+        // the kernel's names and X's can differ by a letter (HDMI-A-1, HDMI-1): without its EDID, what the desktop calls it
+        model: read_edid_name(&s.name).or(s.model),
+        modes: s
+            .modes
+            .iter()
+            .map(|(w, h, hz)| Mode {
+                id: format!("{w}x{h}@{hz}"),
+                label: if *hz > 0.0 { format!("{w} × {h}  ·  {hz:.2} Hz") } else { format!("{w} × {h}") },
+                w: *w,
+                h: *h,
+                hz: *hz,
+            })
+            .collect(),
+        name: s.name,
+        current: s.current,
+        scale: s.scale,
+        scales: s.scales,
+        rotation: s.rotation,
+        enabled: s.enabled,
+        primary: s.primary,
+        ..Default::default()
+    }
+}
+
+/// Changes one screen of the desktop in use, off the UI thread; the row says why when it was not taken.
+fn run_native(d: Desktop, out: &str, change: screens::Change, row: &impl IsA<adw::ActionRow>) {
+    let (out, row) = (out.to_string(), row.clone().upcast::<adw::ActionRow>());
+    crate::backend::worker::in_background(
+        move || screens::apply(d, &out, &change),
+        move |r| match r {
+            Ok(()) => row.set_subtitle(""),
+            Err(e) => {
+                log::warn!("display: {e}");
+                row.set_subtitle(&glib::markup_escape_text(&format!("Couldn't apply: {e}")));
+            }
+        },
+    );
 }
 
 const SCALES: [f64; 7] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
@@ -77,6 +126,14 @@ fn run_json(bin: &str, args: &[&str]) -> Option<serde_json::Value> {
 }
 
 fn enumerate() -> Option<(Backend, Vec<DisplayOutput>)> {
+    if let Some(d) = desktop_env::other_than_plasma() {
+        match screens::load(d) {
+            Ok(all) if !all.is_empty() => return Some((Backend::Native(d), all.into_iter().map(from_native).collect())),
+            Ok(_) => log::warn!("display: {} names no screen", d.title()),
+            Err(e) => log::warn!("display: {e}"),
+        }
+        return None;
+    }
     if command_exists("kscreen-doctor") {
         if let Some(v) = run_json("kscreen-doctor", &["-j"]) {
             let outs = parse_kscreen(&v);
@@ -360,11 +417,23 @@ fn run_checked(bin: &'static str, args: Vec<String>, row: &impl IsA<adw::ActionR
     });
 }
 
+/// `1920x1080@60`, the name `from_native` gives a mode.
+fn native_mode(id: &str) -> Option<(i64, i64, f64)> {
+    let (size, hz) = id.split_once('@')?;
+    let (w, h) = size.split_once('x')?;
+    Some((w.parse().ok()?, h.parse().ok()?, hz.parse().ok()?))
+}
+
 fn apply_mode(b: Backend, out: &str, mode: &str, row: &adw::ComboRow) {
     match b {
         Backend::Kscreen => run_checked("kscreen-doctor", vec![format!("output.{out}.mode.{mode}")], row),
         Backend::Wlr => run_checked("wlr-randr", vec!["--output".into(), out.into(), "--mode".into(), mode.into()], row),
         Backend::Xrandr => run_checked("xrandr", vec!["--output".into(), out.into(), "--mode".into(), mode.into()], row),
+        Backend::Native(d) => {
+            if let Some((w, h, hz)) = native_mode(mode) {
+                run_native(d, out, screens::Change::Mode(w, h, hz), row);
+            }
+        }
     }
 }
 
@@ -373,6 +442,7 @@ fn apply_scale(b: Backend, out: &str, scale: f64, row: &adw::ComboRow) {
         Backend::Kscreen => run_checked("kscreen-doctor", vec![format!("output.{out}.scale.{scale}")], row),
         Backend::Wlr => run_checked("wlr-randr", vec!["--output".into(), out.into(), "--scale".into(), scale.to_string()], row),
         Backend::Xrandr => {}
+        Backend::Native(d) => run_native(d, out, screens::Change::Scale(scale), row),
     }
 }
 
@@ -391,6 +461,7 @@ fn apply_rotation(b: Backend, out: &str, rot: u32, row: &adw::ComboRow) {
             let r = ["normal", "left", "inverted", "right"][idx];
             run_checked("xrandr", vec!["--output".into(), out.into(), "--rotate".into(), r.into()], row);
         }
+        Backend::Native(d) => run_native(d, out, screens::Change::Rotation(rot.min(3)), row),
     }
 }
 
@@ -552,8 +623,12 @@ fn build_output_group(backend: Backend, out: &DisplayOutput, others: &Others, ex
 
     let name = out.name.clone();
     let kscreen = backend == Backend::Kscreen;
+    let native = match backend {
+        Backend::Native(d) => Some(d),
+        _ => None,
+    };
 
-    if kscreen && others.several {
+    if (kscreen || native.is_some()) && others.several {
         let on = adw::SwitchRow::new();
         on.set_title("Use this display");
         on.set_active(out.enabled);
@@ -561,14 +636,21 @@ fn build_output_group(backend: Backend, out: &DisplayOutput, others: &Others, ex
         on.set_sensitive(!out.enabled || others.enabled > 1);
         let n = name.clone();
         let refresh = others.refresh.clone();
-        guard_toggle(&on, move |active, r| run_checked("kscreen-doctor", enable_args(&n, active), r), move || refresh());
+        guard_toggle(
+            &on,
+            move |active, r| match native {
+                Some(d) => run_native(d, &n, screens::Change::Enabled(active), r),
+                None => run_checked("kscreen-doctor", enable_args(&n, active), r),
+            },
+            move || refresh(),
+        );
         group.append(&on);
     }
     if !out.enabled {
         return group;
     }
 
-    if kscreen && others.several && others.enabled > 1 {
+    if (kscreen || native.is_some_and(screens::has_primary)) && others.several && others.enabled > 1 {
         let main = adw::SwitchRow::new();
         main.set_title("Main display");
         main.set_subtitle("Gets the panel and the first windows");
@@ -582,8 +664,10 @@ fn build_output_group(backend: Backend, out: &DisplayOutput, others: &Others, ex
             &main,
             move |active, r| {
                 let target = if active { Some(n.clone()) } else { back.clone() };
-                if let Some(t) = target {
-                    run_checked("kscreen-doctor", primary_args(&t), r);
+                match (target, native) {
+                    (Some(t), Some(d)) => run_native(d, &t, screens::Change::Primary, r),
+                    (Some(t), None) => run_checked("kscreen-doctor", primary_args(&t), r),
+                    (None, _) => {}
                 }
             },
             move || refresh(),
@@ -597,7 +681,7 @@ fn build_output_group(backend: Backend, out: &DisplayOutput, others: &Others, ex
 
     let scale = adw::ComboRow::new();
     scale.set_title("Scale");
-    let mut scales: Vec<f64> = SCALES.to_vec();
+    let mut scales: Vec<f64> = if out.scales.is_empty() { SCALES.to_vec() } else { out.scales.clone() };
     if !scales.iter().any(|s| (s - out.scale).abs() < 0.01) {
         scales.push(out.scale);
         scales.sort_by(|a, b| a.total_cmp(b));
@@ -619,7 +703,10 @@ fn build_output_group(backend: Backend, out: &DisplayOutput, others: &Others, ex
             }
         });
     }
-    group.append(&scale);
+    // Xfce has one size for all screens, further down on this page
+    if native.is_none() || !out.scales.is_empty() {
+        group.append(&scale);
+    }
 
     let rot = adw::ComboRow::new();
     rot.set_title("Orientation");
@@ -863,6 +950,11 @@ fn countdown_text(secs: u32) -> String {
 /// Asks "Keep these display settings?" with a countdown. "Keep changes" calls `keep`; "Revert", closing the window or the
 /// countdown running out calls `revert`. Exactly one of the two runs, once.
 fn confirm_keep(parent: &impl IsA<gtk4::Widget>, keep: impl Fn() + 'static, revert: impl Fn() + 'static) {
+    // Cinnamon asks by itself, and takes the change back by itself: the page then shows the screens anew (`follow_cinnamon`)
+    if desktop_env::other_than_plasma().is_some_and(screens::asks_itself) {
+        keep();
+        return;
+    }
     let secs = Rc::new(Cell::new(CONFIRM_SECONDS));
     let finished = Rc::new(Cell::new(false));
     let revert = Rc::new(revert);
@@ -1092,6 +1184,28 @@ fn build_night_light() -> gtk4::Widget {
     group.upcast()
 }
 
+/// Cinnamon can take a change back after its own question, and a screen can be plugged in: the cards follow it.
+fn follow_cinnamon(list: &gtk4::Box) {
+    let seen: Rc<RefCell<Option<Vec<screens::Screen>>>> = Rc::new(RefCell::new(None));
+    super::live::every(list, 2, {
+        let list = list.downgrade();
+        move || {
+            let (seen, list) = (seen.clone(), list.clone());
+            crate::backend::worker::in_background(
+                || screens::load(Desktop::Cinnamon).ok(),
+                move |now| {
+                    let Some(now) = now else { return };
+                    let changed = seen.borrow().as_ref().is_some_and(|old| *old != now);
+                    *seen.borrow_mut() = Some(now);
+                    if let (true, Some(l)) = (changed, list.upgrade()) {
+                        fill_screens(&l);
+                    }
+                },
+            );
+        }
+    });
+}
+
 /// (Re)builds the list of screens: arrangement, one card per screen, and the extend/mirror picker.
 fn fill_screens(screens: &gtk4::Box) {
     while let Some(child) = screens.first_child() {
@@ -1136,7 +1250,10 @@ fn fill_screens(screens: &gtk4::Box) {
             group.set_css_classes(&["win11-card-group"]);
             let row = adw::ActionRow::new();
             row.set_title("No displays detected");
-            row.set_subtitle("Display settings need kscreen, wlr-randr or xrandr");
+            row.set_subtitle(match desktop_env::other_than_plasma() {
+                Some(_) => "The desktop did not say which screens it has",
+                None => "Display settings need kscreen, wlr-randr or xrandr",
+            });
             row.set_activatable(false);
             group.append(&row);
             screens.append(&group);
@@ -1168,8 +1285,14 @@ pub fn build() -> gtk4::Widget {
     let screens = gtk4::Box::new(gtk4::Orientation::Vertical, 16);
     fill_screens(&screens);
     root.append(&screens);
+    if desktop_env::other_than_plasma() == Some(Desktop::Cinnamon) {
+        follow_cinnamon(&screens);
+    }
 
-    root.append(&build_night_light());
+    match desktop_env::other_than_plasma() {
+        Some(d) => root.append(&super::native::sections(d, "Display")),
+        None => root.append(&build_night_light()),
+    }
     root.append(&super::x11_support::build(false));
 
     scroll.set_child(Some(&root));
@@ -1255,6 +1378,15 @@ mod tests {
 
     fn m(id: &str, w: i64, h: i64, hz: f64) -> Mode {
         Mode { id: id.into(), label: String::new(), w, h, hz }
+    }
+
+    #[test]
+    fn a_mode_of_another_desktop_comes_back_from_its_name() {
+        let s = screens::Screen { name: "nowhere-1".into(), modes: vec![(1920, 1080, 59.96), (800, 600, 0.0)], enabled: true, scale: 1.25, ..Default::default() };
+        let o = from_native(s);
+        assert_eq!(native_mode(&o.modes[0].id), Some((1920, 1080, 59.96)));
+        assert_eq!(native_mode(&o.modes[1].id), Some((800, 600, 0.0)));
+        assert_eq!(o.modes[1].label, "800 × 600");
     }
 
     #[test]

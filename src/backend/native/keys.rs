@@ -132,6 +132,23 @@ fn key_name(name: &str) -> String {
     known.to_string()
 }
 
+/// The two overviews had other names before Cinnamon gave them their own.
+fn older_name(key: &str) -> Option<&'static str> {
+    match key {
+        "toggle-window-selection" => Some("switch-to-workspace-down"),
+        "toggle-workspace-selection" => Some("switch-to-workspace-up"),
+        _ => None,
+    }
+}
+
+/// The key under the name that the Cinnamon installed here has for it.
+fn name_here<'a>(schema: &str, key: &'a str) -> &'a str {
+    match older_name(key) {
+        Some(old) if cinnamon::get(schema, key).is_none() => old,
+        _ => key,
+    }
+}
+
 fn is_function_key(key: &str) -> bool {
     key.strip_prefix('F').is_some_and(|n| n.parse::<u8>().is_ok_and(|n| (1..=35).contains(&n)))
 }
@@ -261,7 +278,7 @@ pub fn load(actions: &[Action]) -> Vec<Option<Vec<String>>> {
     actions
         .iter()
         .map(|a| match &a.id {
-            Id::Gs { schema, key } => match cinnamon::get(schema, key).and_then(cinnamon::to_value)? {
+            Id::Gs { schema, key } => match cinnamon::get(schema, name_here(schema, key)).and_then(cinnamon::to_value)? {
                 Value::List(l) => Some(l.iter().filter_map(|t| Chord::from_gtk(t)).map(|c| c.words()).collect()),
                 _ => None,
             },
@@ -296,6 +313,7 @@ pub fn save(actions: &[Action], action: &Action, chord: Option<&Chord>) -> Resul
     }
     match &action.id {
         Id::Gs { schema, key } => {
+            let key = name_here(schema, key);
             let Some(c) = chord else { return cinnamon::reset(schema, key) };
             let old = match cinnamon::get(schema, key).and_then(cinnamon::to_value) {
                 Some(Value::List(l)) => l,

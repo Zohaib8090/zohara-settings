@@ -25,6 +25,10 @@ fn config(name: &str) -> PathBuf {
 }
 
 fn config_dir() -> PathBuf {
+    #[cfg(test)]
+    if let Some(d) = tests::folder() {
+        return d;
+    }
     match std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from) {
         Some(d) if d.is_absolute() => d,
         _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"),
@@ -38,6 +42,10 @@ pub fn shell_file() -> PathBuf {
 
 /// A file of this session in the runtime directory: `zohara-access-wayland-1`.
 fn runtime(name: &str) -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(d) = tests::folder() {
+        return Some(d.join(format!("{name}-test-1")));
+    }
     let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
     let display = std::env::var("WAYLAND_DISPLAY").ok().filter(|d| !d.is_empty() && !d.contains('/'))?;
     Some(dir.join(format!("{name}-{display}")))
@@ -299,7 +307,15 @@ mod tests {
         assert_eq!(written("", "power", "lid_close"), "lid_close");
     }
 
-    /// A folder of its own for the files; the environment is one for all tests, so all of them that need it are in one.
+    thread_local! {
+        static FOLDER: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// The folder that a test uses for the files. Not the environment: that is one for all tests, and they run together.
+    pub(super) fn folder() -> Option<PathBuf> {
+        FOLDER.with(|f| f.borrow().clone())
+    }
+
     #[test]
     fn a_refused_file_is_put_back_and_a_good_one_stays() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -307,9 +323,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("zohara-native-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("zohara")).unwrap();
-        for (k, v) in [("XDG_CONFIG_HOME", dir.as_os_str()), ("XDG_RUNTIME_DIR", dir.as_os_str()), ("WAYLAND_DISPLAY", "test-1".as_ref())] {
-            std::env::set_var(k, v);
-        }
+        FOLDER.with(|f| *f.borrow_mut() = Some(dir.clone()));
         let file = dir.join("zohara/compositor.toml");
         let said = dir.join("zohara-settings-notice-test-1");
 

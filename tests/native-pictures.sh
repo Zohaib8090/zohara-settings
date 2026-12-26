@@ -1,7 +1,7 @@
 #!/bin/bash
 # Starts Xfce and Cinnamon for real on a screen that nobody sees, opens Settings in them the way a person would (through the
 # desktops' own commands) and takes pictures. For Zohara's own desktop only its files are there, not the desktop itself.
-# usage: tests/native-pictures.sh PROGRAM FOLDER
+# usage: tests/native-pictures.sh PROGRAM FOLDER xfce|cinnamon|zohara
 set -u
 program=$(readlink -f "$1")
 mkdir -p "$2"
@@ -14,8 +14,6 @@ sh "$here/data/desktop-settings/install-files" /
 install -Dm644 "$here/data/zohara-settings.desktop" /usr/share/applications/zohara-settings.desktop
 install -Dm644 "$here/data/icons/scalable/apps/zohara-settings.svg" /usr/share/icons/hicolor/scalable/apps/zohara-settings.svg
 
-shot() { import -window root "$out/$1.png" 2>/dev/null || echo "no picture of $1"; }
-
 # $1 desktop, $2 what XDG_CURRENT_DESKTOP says, $3 display, $4 the command that starts it (may be empty)
 session() {
     local name=$1 names=$2 display=$3 start=$4
@@ -25,7 +23,7 @@ session() {
     mkdir -m700 "$XDG_RUNTIME_DIR"
     mkdir -p "$XDG_CONFIG_HOME/zohara"
     [ "$name" != zohara ] || zohara_files
-    Xvfb "$display" -screen 0 1366x900x24 +extension RANDR > /dev/null 2>&1 &
+    Xvfb "$display" -screen 0 1280x1700x24 +extension RANDR > /dev/null 2>&1 &
     local x=$!
     sleep 2
     export start out name here
@@ -40,6 +38,9 @@ session() {
             *) zohara-settings > "$out/$name-app.log" 2>&1 & ;;
         esac
         sleep 8
+        # a tall window: most pages fit whole
+        for w in $(xdotool search --onlyvisible --class zohara); do xdotool windowmove "$w" 0 0 windowsize "$w" 1240 1600; done
+        sleep 1
         shot 01-home
         n=1
         for page in Personalization Display Sound Notifications "Power & battery" Mouse Touchpad Keyboard Accessibility Accounts "Time & language" "Privacy & security" "Network & internet" About; do
@@ -47,11 +48,6 @@ session() {
             zohara-settings --page "$page"
             sleep 4
             shot "$(printf %02d $n)-$(echo "$page" | tr "A-Z &" "a-z--" | tr -s -)"
-        done
-        for i in 1 2 3 4; do
-            zohara-settings --page Personalization; sleep 1
-            xdotool mousemove 800 600; for s in $(seq 1 10); do xdotool click 5; done; sleep 1
-            shot "20-personalization-$i"
         done
     ' || echo "$name: ended with $?"
     kill "$x" 2>/dev/null
@@ -69,8 +65,9 @@ zohara_files() {
     printf '1.00\ndefault\n' > "$XDG_RUNTIME_DIR/zohara-text-size-nothing-1"
 }
 
-session xfce XFCE :91 startxfce4
-session cinnamon X-Cinnamon :92 cinnamon-session-cinnamon
-session zohara Zohara :93 ""
-unset WAYLAND_DISPLAY
-ls "$out" | wc -l
+case $3 in
+    xfce) session xfce XFCE :91 startxfce4 ;;
+    cinnamon) session cinnamon X-Cinnamon :92 cinnamon-session-cinnamon ;;
+    zohara) session zohara Zohara :93 "" ;;
+esac
+find "$out" -name '*.png' | wc -l

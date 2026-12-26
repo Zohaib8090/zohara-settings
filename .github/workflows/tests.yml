@@ -13,29 +13,17 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  tests:
-    name: Tests
+  code:
+    name: The code
     runs-on: ubuntu-latest
     container:
       image: mirror.gcr.io/library/archlinux:latest
     permissions:
       contents: read
     steps:
-      - name: Install what the tests need
-        run: |
-          # the same Arch day as build.yml
-          D=$(curl -fsSL https://raw.githubusercontent.com/Zohaib8090/zohara-pipeline/main/manifest.json | sed -n 's/.*"approved_date": *"\([0-9/]*\)".*/\1/p')
-          [ -n "$D" ] || { echo "::error::could not read approved_date from zohara-pipeline"; exit 1; }
-          echo "Server = https://archive.archlinux.org/repos/$D/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist
-          retry() { n=0; until "$@"; do n=$((n + 1)); [ "$n" -ge 5 ] && return 1; echo "::warning::download failed, trying again ($n/5)"; sleep 20; done; }
-          retry pacman -Syuu --noconfirm
-          retry pacman -S --noconfirm --needed \
-            base-devel git rust gtk4 libadwaita dbus pkgconf desktop-file-utils \
-            cinnamon xfce4 xfce4-notifyd xfce4-screensaver \
-            xorg-server-xvfb xorg-xrandr xdotool imagemagick ttf-dejavu adwaita-icon-theme
-
-      - name: Checkout source
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      # the desktops are here for their menu entries: desktop-settings-test.sh looks for ones we do not stand in for
+      - run: sh tests/ci-install.sh desktop-file-utils cinnamon xfce4 xfce4-notifyd xfce4-screensaver
 
       - name: Shell tests
         run: |
@@ -45,27 +33,57 @@ jobs:
 
       - name: The code's own tests
         if: ${{ !cancelled() }}
-        run: cargo test --locked 2>&1 | tee /tmp/tests.txt; exit "${PIPESTATUS[0]}"
-        shell: bash
+        run: cargo test --locked
 
-      - name: Every Cinnamon row against the real Cinnamon
-        if: ${{ !cancelled() }}
-        env: { NATIVE_DESKTOP: cinnamon, GSETTINGS_BACKEND: keyfile }
-        run: dbus-run-session -- cargo test --locked live_every_row -- --ignored --nocapture && dbus-run-session -- cargo test --locked live_shortcuts -- --ignored --nocapture
+  desktop:
+    name: In ${{ matrix.desktop }}
+    runs-on: ubuntu-latest
+    container:
+      image: mirror.gcr.io/library/archlinux:latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { desktop: cinnamon, packages: cinnamon }
+          - { desktop: xfce, packages: xfce4 xfce4-notifyd xfce4-screensaver }
+          - { desktop: zohara, packages: "" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh tests/ci-install.sh ${{ matrix.packages }} xorg-server-xvfb xorg-xrandr xdotool imagemagick ttf-dejavu adwaita-icon-theme
 
-      - name: Every Xfce row against the real Xfce
-        if: ${{ !cancelled() }}
-        env: { NATIVE_DESKTOP: xfce }
+      # for Zohara's own desktop there is no package to test against: its rows are checked against its code by the code's tests
+      - name: Every row against the real desktop
+        if: ${{ matrix.desktop != 'zohara' }}
+        env:
+          NATIVE_DESKTOP: ${{ matrix.desktop }}
+          GSETTINGS_BACKEND: keyfile
         run: dbus-run-session -- cargo test --locked live_every_row -- --ignored --nocapture
 
-      - name: Pictures of the pages in each desktop
+      - name: Every shortcut against the real desktop
+        if: ${{ !cancelled() && matrix.desktop == 'cinnamon' }}
+        env:
+          GSETTINGS_BACKEND: keyfile
+        run: dbus-run-session -- cargo test --locked live_shortcuts -- --ignored --nocapture
+
+      - name: Pictures of the pages
         if: ${{ !cancelled() }}
-        run: cargo build --locked && bash tests/native-pictures.sh target/debug/zohara-settings pictures
+        run: cargo build --locked && bash tests/native-pictures.sh target/debug/zohara-settings pictures ${{ matrix.desktop }}
 
       - name: Keep the pictures
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: pictures
+          name: pictures-${{ matrix.desktop }}
           path: pictures
           if-no-files-found: warn
+
+      - name: Show the pictures in the log
+        if: ${{ !cancelled() }}
+        run: |
+          for f in pictures/*.png; do
+            magick "$f" -resize 1000x -quality 55 /tmp/p.jpg
+            echo "PICTURE $(basename "$f" .png)"; base64 -w 4000 /tmp/p.jpg; echo "PICTURE-END"
+          done
+          tail -n 40 pictures/*.log

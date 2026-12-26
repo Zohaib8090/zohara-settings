@@ -26,14 +26,7 @@ size() { for i in $(seq 40); do w=$(xdotool search --onlyvisible --name "$1" | t
 stop() { kill $P; wait $P 2>/dev/null; sleep 1; }
 run() { ADW_DEBUG_COLOR_SCHEME=prefer-$1 dbus-run-session -- "${@:2}" > /tmp/out/log-$N.txt 2>&1 & P=$!; }
 stop() { pkill -x zohara-settings; pkill -x zohara-store; sleep 1.5; }
-for s in stable ready; do lists $s; N=settings-$s; run light zohara-settings --page "Default apps"; size "Settings"; shot settings-$s; [ $s = ready ] || stop; done
 click() { xdotool mousemove $1 $2; sleep .3; xdotool click 1; }
-click 1083 989; sleep 2; shot flow-1-question
-touch /tmp/deny; xdotool key Return; sleep 3; shot flow-2-refused; rm /tmp/deny
-click 1083 989; sleep 2; xdotool key Return; sleep .6; shot flow-3-installing; sleep 5; shot flow-4-installed
-cp $HOME/.config/mimeapps.list /tmp/out/log-mimeapps.txt; stop
-rm /usr/share/applications/os.zohara.Calendar.desktop; update-desktop-database /usr/share/applications
-for s in none stable alpha ready; do lists $s; N=store-$s; run light zohara-store; size "Store" 1100; shot store-$s; [ $s = ready ] || stop; done
-click 513 1083; sleep 1.2; shot flow-5-store-installing; sleep 5; shot flow-6-store-installed; stop
-lists alpha; N=store-dark; run dark zohara-store; size "Store" 1100; shot store-dark; stop
-lists ready; N=settings-dark; run dark zohara-settings --page "Default apps"; size "Settings"; shot settings-dark; stop
+s=ready; lists $s; N=store-$s; run light zohara-store; size "Store" 1100
+click 513 1096; sleep 1.2; shot flow-5-store-installing; sleep 5; shot flow-6-store-installed
+click 645 48; sleep 3; shot flow-7-library; click 978 48; sleep 1; xdotool type calendar; sleep 4; shot flow-8-search; stop

@@ -4,6 +4,7 @@ mkdir -p /tmp/out /tmp/bin; export HOME=/tmp/h XDG_RUNTIME_DIR=/tmp/run GDK_BACK
 cat > /tmp/bin/pacman <<'P'
 #!/bin/bash
 if [ "$1" = -Sl ]; then cat /tmp/lists; exit 0; fi
+if [ "$1" = -S ]; then echo "$*" >> /tmp/out/log-pacman.txt; echo ":: Processing package changes..."; sleep 3; echo "installing zohara-calendar..."; exit 0; fi
 exec /usr/bin/pacman "$@"
 P
 cat > /tmp/bin/pkexec <<'P'
@@ -24,9 +25,15 @@ shot() { import -window root /tmp/out/$1.png; }
 size() { for i in $(seq 40); do w=$(xdotool search --onlyvisible --name "$1" | tail -1); [ -n "$w" ] && break; sleep .5; done; xdotool windowsize $w ${2:-1140} 1440; xdotool windowmove $w 20 20; xdotool windowactivate $w; sleep 5; }
 stop() { kill $P; wait $P 2>/dev/null; sleep 1; }
 run() { ADW_DEBUG_COLOR_SCHEME=prefer-$1 dbus-run-session -- "${@:2}" > /tmp/out/log-$N.txt 2>&1 & P=$!; }
-for s in none stable ready; do lists $s; N=settings-$s; run light zohara-settings --page "Default apps"; size "Settings"; shot settings-$s; [ $s = ready ] || stop; done
-stop
-for s in stable alpha ready; do lists $s; N=store-$s; run light zohara-store; size "Store" 1100; shot store-$s; stop; done
+stop() { pkill -x zohara-settings; pkill -x zohara-store; sleep 1.5; }
+for s in stable ready; do lists $s; N=settings-$s; run light zohara-settings --page "Default apps"; size "Settings"; shot settings-$s; [ $s = ready ] || stop; done
+click() { xdotool mousemove $1 $2; sleep .3; xdotool click 1; }
+click 1083 989; sleep 2; shot flow-1-question
+touch /tmp/deny; xdotool key Return; sleep 3; shot flow-2-refused; rm /tmp/deny
+click 1083 989; sleep 2; xdotool key Return; sleep .6; shot flow-3-installing; sleep 5; shot flow-4-installed
+cp $HOME/.config/mimeapps.list /tmp/out/log-mimeapps.txt; stop
+rm /usr/share/applications/os.zohara.Calendar.desktop; update-desktop-database /usr/share/applications
+for s in none stable alpha ready; do lists $s; N=store-$s; run light zohara-store; size "Store" 1100; shot store-$s; [ $s = ready ] || stop; done
+click 513 1083; sleep 1.2; shot flow-5-store-installing; sleep 5; shot flow-6-store-installed; stop
 lists alpha; N=store-dark; run dark zohara-store; size "Store" 1100; shot store-dark; stop
 lists ready; N=settings-dark; run dark zohara-settings --page "Default apps"; size "Settings"; shot settings-dark; stop
-ls -l /tmp/out

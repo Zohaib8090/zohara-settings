@@ -44,7 +44,7 @@ jobs:
         run: |
           mkdir -p /tmp/a && cd /tmp/a
           gh api repos/Zohaib8090/zohara-settings/actions/artifacts/17890210108/zip > s.zip
-          gh api repos/Zohaib8090/zohara/actions/artifacts/17889084254/zip > t.zip
+          gh api repos/Zohaib8090/zohara/actions/artifacts/17890495632/zip > t.zip
           unzip -o s.zip; unzip -o t.zip; ls -l
           pacman -Udd --noconfirm --overwrite '*' *.pkg.tar.zst
       - name: Take the pictures

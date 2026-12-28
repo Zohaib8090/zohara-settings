@@ -20,6 +20,9 @@ fn describe(s: &Status) -> (String, String) {
             "X11 support".into(),
             format!("Plasma {}.{} has no X11 session. Programs that need X11 still run. For a full X11 desktop, add Cinnamon or Xfce.{have}", p.0, p.1),
         ),
+        None if !crate::backend::desktop_env::plasma_rows() => {
+            ("X11 support".into(), if have.is_empty() { "No X11 desktop is on the sign-in screen yet.".into() } else { have.trim().to_string() })
+        }
         None => ("X11 support".into(), format!("Could not read the Plasma version.{have}")),
     }
 }

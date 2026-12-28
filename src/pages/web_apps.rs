@@ -300,6 +300,10 @@ fn write_permissions(app: &WebApp) -> std::io::Result<()> {
 
 /// KWin rule that minimizes only the sign-in launch (it has its own window class).
 fn set_background_rule(app: &WebApp, on: bool) {
+    // window rules of Plasma: on another desktop nothing would read them
+    if !crate::backend::desktop_env::plasma_rows() {
+        return;
+    }
     let group = format!("zohara-webapp-{}", app.id);
     let mut rules: Vec<String> = kconfig::read("kwinrulesrc", &["General"], "rules")
         .map(|r| r.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect())

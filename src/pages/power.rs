@@ -481,6 +481,12 @@ pub fn build() -> gtk4::Widget {
                     content.append(&g);
                 }
             }
+            if let Some(d) = crate::backend::desktop_env::other_than_plasma() {
+                content.append(&super::native::sections(d, "Power & battery"));
+                content.append(&memory_group());
+                content.append(&super::swap_group::group());
+                return;
+            }
             if !kconfig::available() {
                 content.append(
                     &adw::StatusPage::builder()

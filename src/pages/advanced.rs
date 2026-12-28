@@ -33,6 +33,9 @@ fn read_kernel() -> String {
 }
 
 fn read_de() -> String {
+    if let Some(d) = crate::backend::desktop_env::current() {
+        return d.title().to_string();
+    }
     for k in ["XDG_CURRENT_DESKTOP", "DESKTOP_SESSION"] {
         if let Ok(v) = std::env::var(k) {
             if !v.is_empty() {
@@ -177,6 +180,13 @@ pub fn build() -> gtk4::Widget {
             set_docker,
         ));
         rows.append(&svc);
+    }
+
+    // Plasma's own panel would change a desktop that is not on the screen
+    if !crate::backend::desktop_env::plasma_rows() {
+        root.append(&rows);
+        scroll.set_child(Some(&root));
+        return scroll.upcast();
     }
 
     // 3. Power-user escape hatch: open KDE/Plasma full settings

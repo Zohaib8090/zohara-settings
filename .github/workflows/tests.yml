@@ -1,0 +1,80 @@
+name: Tests
+
+# Runs the tests of a branch before it goes to main: the code's own tests, the shell tests, and the rows for Cinnamon and Xfce
+# against those desktops' real packages. It also takes pictures of the pages as each desktop would show them. It publishes
+# nothing: build.yml makes the package, and publish-alpha.yml only listens to that one, on main.
+
+on:
+  push:
+    branches-ignore: [main, beta, stable]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  code:
+    name: The code
+    runs-on: ubuntu-latest
+    container:
+      image: mirror.gcr.io/library/archlinux:latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      # the desktops are here for their menu entries: desktop-settings-test.sh looks for ones we do not stand in for
+      - run: sh tests/ci-install.sh desktop-file-utils cinnamon xfce4 xfce4-notifyd xfce4-screensaver
+
+      - name: Shell tests
+        run: |
+          sh tests/test-wifi-resume.sh
+          sh tests/active-count-test.sh
+          sh tests/desktop-settings-test.sh
+
+      - name: The code's own tests
+        if: ${{ !cancelled() }}
+        run: cargo test --locked
+
+  desktop:
+    name: In ${{ matrix.desktop }}
+    runs-on: ubuntu-latest
+    container:
+      image: mirror.gcr.io/library/archlinux:latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { desktop: cinnamon, packages: cinnamon }
+          - { desktop: xfce, packages: xfce4 xfce4-notifyd xfce4-screensaver }
+          - { desktop: zohara, packages: "" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh tests/ci-install.sh ${{ matrix.packages }} xorg-server-xvfb xorg-xrandr xdotool imagemagick ttf-dejavu adwaita-icon-theme
+
+      # for Zohara's own desktop there is no package to test against: its rows are checked against its code by the code's tests
+      - name: Every row against the real desktop
+        if: ${{ matrix.desktop != 'zohara' }}
+        env:
+          NATIVE_DESKTOP: ${{ matrix.desktop }}
+          GSETTINGS_BACKEND: keyfile
+        run: dbus-run-session -- cargo test --locked live_every_row -- --ignored --nocapture
+
+      - name: Every shortcut against the real desktop
+        if: ${{ !cancelled() && matrix.desktop == 'cinnamon' }}
+        env:
+          GSETTINGS_BACKEND: keyfile
+        run: dbus-run-session -- cargo test --locked live_shortcuts -- --ignored --nocapture
+
+      - name: Pictures of the pages
+        if: ${{ !cancelled() }}
+        run: cargo build --locked && bash tests/native-pictures.sh target/debug/zohara-settings pictures ${{ matrix.desktop }}
+
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-${{ matrix.desktop }}
+          path: pictures
+          if-no-files-found: warn

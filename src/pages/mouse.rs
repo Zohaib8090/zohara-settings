@@ -32,6 +32,10 @@ fn double_click_group() -> adw::PreferencesGroup {
 }
 
 pub fn build() -> gtk4::Widget {
+    // another desktop keeps these settings itself
+    if let Some(page) = super::native::page("Mouse") {
+        return page;
+    }
     let scroll = gtk4::ScrolledWindow::builder()
         .hscrollbar_policy(gtk4::PolicyType::Never)
         .vscrollbar_policy(gtk4::PolicyType::Automatic)

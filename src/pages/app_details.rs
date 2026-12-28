@@ -214,6 +214,8 @@ pub fn open(parent: &impl IsA<gtk4::Widget>, target: Target, uninstall: Option<R
     };
     notif.set_active(plasma_on);
     notes.add(&notif);
+    // Plasma's list of programs; the other desktops do not have one that can be set here
+    notes.set_visible(crate::backend::desktop_env::plasma_rows());
     body.append(&notes);
 
     // Graphics: on a laptop with two chips, which one this app uses (the same choice as the small button on its row).

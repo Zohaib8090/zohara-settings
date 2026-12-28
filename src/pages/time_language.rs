@@ -218,7 +218,10 @@ fn region_group() -> adw::PreferencesGroup {
     let fmt = adw::ActionRow::new();
     fmt.set_title("Regional format");
     fmt.set_activatable(false);
-    if locales.len() < 2 || !kconfig::available() {
+    if !crate::backend::desktop_env::plasma_rows() {
+        // Plasma's file; the other desktops have one language for all of it
+        fmt.set_subtitle("The same as the system language on this desktop");
+    } else if locales.len() < 2 || !kconfig::available() {
         fmt.set_subtitle("Only one language is installed on this system");
     } else {
         fmt.set_subtitle("Dates, times, numbers and currency. Applies after you sign out");
@@ -260,6 +263,11 @@ pub fn build() -> gtk4::Widget {
     root.append(&clock_group());
     root.append(&time_group());
     root.append(&region_group());
+    if let Some(d) = crate::backend::desktop_env::other_than_plasma() {
+        if !crate::backend::native::sections(d, "Time & language").is_empty() {
+            root.append(&super::native::sections(d, "Time & language"));
+        }
+    }
 
     scroll.set_child(Some(&root));
     scroll.upcast()

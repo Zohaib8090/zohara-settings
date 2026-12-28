@@ -3,6 +3,7 @@ pub mod home;
 pub mod system;
 pub mod bluetooth;
 pub mod drives;
+pub mod native;
 pub mod network;
 pub mod network_extra;
 pub mod wifi_check;

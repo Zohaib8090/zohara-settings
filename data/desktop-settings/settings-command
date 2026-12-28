@@ -1,0 +1,13 @@
+#!/bin/sh
+# Runs under the name of a settings program of Cinnamon or Xfce (docs/EVERY-DESKTOP.md): opens the page of Zohara Settings that
+# does the same, or the program itself when there is none, when the person wants theirs, or on any other desktop.
+name=${0##*/}
+if [ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/zohara/keep-desktop-settings" ]; then
+    case "${XDG_CURRENT_DESKTOP:-${DESKTOP_SESSION:-}}" in
+        X-Cinnamon* | *cinnamon* | XFCE* | *xfce*)
+            page=$(/usr/bin/zohara-settings --settings-app "$name" "$@" 2>/dev/null) || page=
+            [ -n "$page" ] && exec /usr/bin/zohara-settings --page "$page"
+            ;;
+    esac
+fi
+exec "/usr/bin/$name" "$@"

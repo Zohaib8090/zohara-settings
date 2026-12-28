@@ -21,6 +21,10 @@ const BOOST_MAX: f64 = 150.0;
 
 /// Plasma's own switch (plasmaparc, General/RaiseMaximumVolume), so the tray applet and this page agree.
 fn boost_enabled() -> bool {
+    // Plasma's setting; elsewhere the sliders stop at 100%
+    if !crate::backend::desktop_env::plasma_rows() {
+        return false;
+    }
     kconfig::read("plasmaparc", &["General"], "RaiseMaximumVolume").as_deref() == Some("true")
 }
 
@@ -752,6 +756,7 @@ pub fn build() -> gtk4::Widget {
     boost_row.set_subtitle("Lets the volume go up to 150%. Very loud sound can sound distorted and harm your hearing");
     boost_row.add_prefix(&gtk4::Image::from_icon_name("audio-volume-overamplified-symbolic"));
     boost_row.set_active(boost);
+    boost_row.set_visible(crate::backend::desktop_env::plasma_rows());
     output.append(&boost_row);
     root.append(&output);
     if let Some(balance) = balance_group() {
@@ -798,6 +803,9 @@ pub fn build() -> gtk4::Widget {
     let mic_sig = Rc::new(RefCell::new(String::new()));
     refresh_mic_apps(&mics, &mic_sig, true);
     root.append(&mics);
+    if let Some(d) = crate::backend::desktop_env::other_than_plasma() {
+        root.append(&super::native::sections(d, "Sound"));
+    }
 
     {
         let (apps, sig, mics, mic_sig) = (apps.clone(), sig.clone(), mics.clone(), mic_sig.clone());

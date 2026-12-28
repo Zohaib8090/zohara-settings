@@ -631,12 +631,34 @@ fn sense_days() -> Option<u32> {
     text.split_whitespace().find_map(|w| w.strip_suffix('d')?.parse().ok())
 }
 
+/// The bin of Cinnamon cleans itself by its own setting; Xfce and Zohara's desktop have none, so only the caches are cleaned.
+fn set_bin(days: Option<u32>) {
+    use crate::backend::desktop_env::{current, Desktop};
+    use crate::backend::native::cinnamon;
+    const PRIVACY: &str = "org.cinnamon.desktop.privacy";
+    match current() {
+        Some(Desktop::Cinnamon) => {
+            let done = days.map_or(Ok(()), |d| cinnamon::set(PRIVACY, "old-files-age", &d.to_string()));
+            let done = done.and_then(|_| cinnamon::set(PRIVACY, "remove-old-trash-files", if days.is_some() { "true" } else { "false" }));
+            if let Err(e) = done {
+                log::warn!("Storage Sense: the bin of Cinnamon: {e}");
+            }
+        }
+        Some(Desktop::Xfce) | Some(Desktop::Zohara) => {}
+        _ => {
+            let group = sense_trash_group();
+            if let Some(d) = days {
+                kconfig::write("ktrashrc", &[&group], "Days", &d.to_string());
+            }
+            kconfig::write("ktrashrc", &[&group], "UseTimeLimit", if days.is_some() { "true" } else { "false" });
+        }
+    }
+}
+
 fn set_sense(days: Option<u32>) {
-    let group = sense_trash_group();
+    set_bin(days);
     match days {
         Some(d) => {
-            kconfig::write("ktrashrc", &[&group], "UseTimeLimit", "true");
-            kconfig::write("ktrashrc", &[&group], "Days", &d.to_string());
             let rule = tmpfiles_rule();
             if let Some(dir) = rule.parent() {
                 let _ = std::fs::create_dir_all(dir);
@@ -645,7 +667,6 @@ fn set_sense(days: Option<u32>) {
             let _ = std::fs::write(&rule, format!("# Managed by Zohara Settings (Storage Sense)\ne %h/.cache - - - {d}d\n"));
         }
         None => {
-            kconfig::write("ktrashrc", &[&group], "UseTimeLimit", "false");
             let _ = std::fs::remove_file(tmpfiles_rule());
         }
     }
@@ -658,7 +679,9 @@ fn sense_group() -> adw::PreferencesGroup {
     let enabled = sense_days();
     let sw = adw::SwitchRow::new();
     sw.set_title("Clean up automatically");
-    sw.set_subtitle("Delete old files from the trash and app caches");
+    use crate::backend::desktop_env::{current, Desktop};
+    let bin_too = !matches!(current(), Some(Desktop::Xfce) | Some(Desktop::Zohara));
+    sw.set_subtitle(if bin_too { "Delete old files from the trash and app caches" } else { "Delete old files from the app caches. The trash of this desktop is emptied by hand" });
     sw.add_prefix(&gtk4::Image::from_icon_name("edit-clear-all-symbolic"));
     sw.set_active(enabled.is_some());
 

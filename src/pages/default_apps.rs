@@ -149,16 +149,10 @@ fn category_row(c: &'static Category, page: &gtk4::Box) -> adw::ComboRow {
 }
 
 fn terminal_row() -> adw::ComboRow {
-    let terms: Vec<gio::AppInfo> = gio::AppInfo::all()
-        .into_iter()
-        .filter(|a| a.should_show())
-        .filter(|a| {
-            a.downcast_ref::<gio::DesktopAppInfo>()
-                .and_then(|d| d.categories())
-                .map(|c| c.split(';').any(|x| x == "TerminalEmulator"))
-                .unwrap_or(false)
-        })
-        .collect();
+    if let Some(d) = crate::backend::desktop_env::other_than_plasma() {
+        return other_terminal_row(d);
+    }
+    let terms = terminals();
     let current_id = kconfig::read("kdeglobals", &["General"], "TerminalService").unwrap_or_else(|| "org.kde.konsole.desktop".into());
     let current = terms.iter().find(|a| a.id().map(|i| i == current_id).unwrap_or(false)).cloned();
     app_combo("Terminal", "utilities-terminal-symbolic", terms, current, |app| {
@@ -169,6 +163,44 @@ fn terminal_row() -> adw::ComboRow {
             kconfig::write("kdeglobals", &["General"], "TerminalApplication", &exe);
         });
     })
+}
+
+fn terminals() -> Vec<gio::AppInfo> {
+    gio::AppInfo::all()
+        .into_iter()
+        .filter(|a| a.should_show())
+        .filter(|a| {
+            a.downcast_ref::<gio::DesktopAppInfo>()
+                .and_then(|d| d.categories())
+                .map(|c| c.split(';').any(|x| x == "TerminalEmulator"))
+                .unwrap_or(false)
+        })
+        .collect()
+}
+
+/// The terminal of Cinnamon, Xfce or Zohara's own desktop, each in its own place (backend/native/terminal.rs).
+fn other_terminal_row(desktop: crate::backend::desktop_env::Desktop) -> adw::ComboRow {
+    use crate::backend::{native::terminal, worker::in_background};
+    let terms = terminals();
+    let program = |a: &gio::AppInfo| a.executable().file_name().map(|n| n.to_string_lossy().to_string());
+    let now = terminal::current(desktop);
+    let current = terms.iter().find(|a| now.is_some() && program(a) == now).cloned();
+    let shown: std::rc::Rc<std::cell::RefCell<Option<glib::WeakRef<adw::ComboRow>>>> = Default::default();
+    let told = shown.clone();
+    let row = app_combo("Terminal", "utilities-terminal-symbolic", terms, current, move |app| {
+        let Some(name) = program(app) else { return };
+        let row = told.borrow().as_ref().and_then(|w| w.upgrade());
+        in_background(
+            move || terminal::save(desktop, &name),
+            move |r| {
+                if let (Err(e), Some(row)) = (r, row) {
+                    row.set_subtitle(&format!("Couldn't change it. {e}"));
+                }
+            },
+        );
+    });
+    *shown.borrow_mut() = Some(row.downgrade());
+    row
 }
 
 /// "Choose by file type": type an extension or MIME type, pick the default for it.

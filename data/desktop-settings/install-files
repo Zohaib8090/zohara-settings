@@ -1,0 +1,41 @@
+#!/bin/sh
+# Puts the stand-ins for Cinnamon's and Xfce's settings programs (docs/EVERY-DESKTOP.md) under DESTDIR. Used by the PKGBUILD
+# and by tests/desktop-settings-test.sh.
+# usage: install-files DESTDIR
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+dest=$1
+bin=$dest/usr/lib/zohara/settings-bin
+menus=$dest/usr/share/zohara/desktop-settings
+
+install -Dm644 "$here/zohara-desktop-settings.sh" "$dest/etc/profile.d/zohara-desktop-settings.sh"
+
+# one script under the name of each program
+install -Dm755 "$here/settings-command" "$dest/usr/lib/zohara/settings-command"
+mkdir -p "$bin"
+while read -r name; do
+    ln -sf ../settings-command "$bin/$name"
+done < "$here/commands.txt"
+
+# a menu entry of the same name in a folder that comes first hides theirs
+seen=
+grep -v '^#' "$here/menu.txt" | while read -r desktop entry command; do
+    [ "$desktop" = cinnamon ] && only='X-Cinnamon;' || only='XFCE;'
+    dir=$menus/$desktop/applications
+    mkdir -p "$dir"
+    if [ "$desktop" != "$seen" ]; then
+        # the main entry is Zohara Settings, and its own entry does not show beside it
+        seen=$desktop
+        {
+            sed -e '/^StartupWMClass=/d' "$here/../zohara-settings.desktop"
+            printf 'StartupWMClass=os.zohara.Settings\nOnlyShowIn=%s\n' "$only"
+        } > "$dir/$entry.desktop"
+        {
+            cat "$here/../zohara-settings.desktop"
+            printf 'NotShowIn=%s\n' "$only"
+        } > "$dir/zohara-settings.desktop"
+        continue
+    fi
+    printf '[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nOnlyShowIn=%s\nNoDisplay=true\n' "$entry" "$command" "$only" > "$dir/$entry.desktop"
+done
+find "$menus" -type f -exec chmod 644 {} +

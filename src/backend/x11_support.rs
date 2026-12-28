@@ -135,10 +135,10 @@ pub fn remove_script(d: Desktop) -> String {
 /// Is the person signed in to `d` right now? `current` is `XDG_CURRENT_DESKTOP` (`X-Cinnamon`, `XFCE`, `KDE`, ...). A desktop that is
 /// running is not removed from under the person.
 pub fn is_running(d: Desktop, current: &str) -> bool {
-    let c = current.to_ascii_lowercase();
+    use crate::backend::desktop_env::{from_names, Desktop as Env};
     match d {
-        Desktop::Cinnamon => c.contains("cinnamon"),
-        Desktop::Xfce => c.contains("xfce"),
+        Desktop::Cinnamon => from_names(current) == Some(Env::Cinnamon),
+        Desktop::Xfce => from_names(current) == Some(Env::Xfce),
         Desktop::PlasmaX11 => false, // shares the name KDE with the Wayland one: `remove` looks for its processes instead
     }
 }

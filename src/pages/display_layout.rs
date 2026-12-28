@@ -11,6 +11,7 @@ use libadwaita as adw;
 use std::cell::RefCell;
 use std::process::Command;
 use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Clone)]
 struct Mon {
@@ -123,9 +124,51 @@ fn snap(st: &State, idx: usize, mut x: f64, mut y: f64) -> (f64, f64) {
     (x, y)
 }
 
+/// Puts the screens where they were dragged. The error is for the person.
+type Arrange = dyn Fn(Vec<(String, i64, i64)>) -> Result<(), String> + Send + Sync;
+
 /// Returns None when arrangement isn't applicable (no kscreen-doctor, or fewer than two outputs).
 pub fn build_section() -> Option<gtk4::Widget> {
-    let mons = load_monitors();
+    if let Some(d) = crate::backend::desktop_env::other_than_plasma() {
+        return section(native_monitors(d), Arc::new(move |places| crate::backend::native::screens::arrange(d, &places)));
+    }
+    section(
+        load_monitors(),
+        Arc::new(|places| {
+            let args: Vec<String> = places.iter().map(|(name, x, y)| format!("output.{name}.position.{x},{y}")).collect();
+            let _ = Command::new("kscreen-doctor").args(&args).status();
+            Ok(())
+        }),
+    )
+}
+
+/// The screens as this window's own display names them: every desktop tells that, with the sizes it counts in.
+fn native_monitors(desktop: crate::backend::desktop_env::Desktop) -> Vec<Mon> {
+    use crate::backend::desktop_env::Desktop;
+    if desktop == Desktop::Zohara {
+        let Some(display) = gtk4::gdk::Display::default() else { return Vec::new() };
+        let all = display.monitors();
+        return (0..all.n_items())
+            .filter_map(|i| all.item(i).and_downcast::<gtk4::gdk::Monitor>())
+            .filter_map(|m| {
+                let g = m.geometry();
+                Some(Mon { name: m.connector()?.to_string(), x: g.x() as f64, y: g.y() as f64, w: g.width() as f64, h: g.height() as f64 })
+            })
+            .collect();
+    }
+    let scaled = desktop == Desktop::Cinnamon && crate::backend::native::muffin::load().map(|l| l.scaled).unwrap_or(false);
+    crate::backend::native::screens::load(desktop)
+        .unwrap_or_default()
+        .iter()
+        .filter(|s| s.enabled)
+        .map(|s| {
+            let (w, h) = s.size(scaled);
+            Mon { name: s.name.clone(), x: s.place.0 as f64, y: s.place.1 as f64, w: w as f64, h: h as f64 }
+        })
+        .collect()
+}
+
+fn section(mons: Vec<Mon>, arrange: Arc<Arrange>) -> Option<gtk4::Widget> {
     if mons.len() < 2 {
         return None;
     }
@@ -261,6 +304,7 @@ pub fn build_section() -> Option<gtk4::Widget> {
     {
         let state = state.clone();
         let area = area.clone();
+        let hint = hint.clone();
         apply_btn.connect_clicked(move |btn| {
             let mut st = state.borrow_mut();
             // kscreen wants a layout anchored at the origin.
@@ -270,14 +314,16 @@ pub fn build_section() -> Option<gtk4::Widget> {
                 m.x -= min_x;
                 m.y -= min_y;
             }
-            let args: Vec<String> = st
-                .mons
-                .iter()
-                .map(|m| format!("output.{}.position.{},{}", m.name, m.x.round() as i64, m.y.round() as i64))
-                .collect();
-            std::thread::spawn(move || {
-                let _ = Command::new("kscreen-doctor").args(&args).status();
-            });
+            let places: Vec<(String, i64, i64)> = st.mons.iter().map(|m| (m.name.clone(), m.x.round() as i64, m.y.round() as i64)).collect();
+            let (arrange, hint) = (arrange.clone(), hint.clone());
+            crate::backend::worker::in_background(
+                move || arrange(places),
+                move |r| {
+                    if let Err(e) = r {
+                        hint.set_label(&format!("The displays were not moved. {e}"));
+                    }
+                },
+            );
             st.dirty = false;
             st.fitted_for = (0, 0);
             btn.set_sensitive(false);

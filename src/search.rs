@@ -344,6 +344,59 @@ pub static ENTRIES: &[Entry] = &[
     e!("Open full desktop settings", "About", "kde plasma system settings"),
 ];
 
+/// Pages that another desktop fills with its own rows, and the rows of ours that stay on them.
+const STAY: [(&str, &[&str]); 10] = [
+    ("Display", &["X11 support", "Resolution", "Refresh rate", "Use this display", "Main display", "Scale", "Orientation"]),
+    ("Mouse", &[]),
+    ("Touchpad", &[]),
+    ("Notifications", &[]),
+    ("Keyboard", &["Keyboard layouts", "Keyboard shortcuts"]),
+    ("Power & battery", &["Power mode", "Swap file", "Compressed memory (zram)"]),
+    ("Personalization", &["Desktop", "Dynamic Lighting"]),
+    ("Accessibility", &["Speaking rate", "Test voice", "Voice typing"]),
+    ("About", &["Zohara OS version", "Device name", "Operating system", "Kernel", "Uptime"]),
+    ("Accounts", &["Change password", "Account picture", "Sign-in options", "Sign in automatically", "Add a user", "Remove user", "Remove password", "Other users"]),
+];
+
+/// What can be found on `desktop`: in Plasma the list above; elsewhere without the rows only Plasma has, and with that desktop's own.
+pub fn entries_for(desktop: Option<crate::backend::desktop_env::Desktop>) -> Vec<Entry> {
+    let own: Vec<(&str, String, String)> = desktop
+        .into_iter()
+        .flat_map(|d| crate::backend::native::PAGES.iter().map(move |p| (d, *p)))
+        .flat_map(|(d, page)| {
+            crate::backend::native::sections(d, page).into_iter().flat_map(move |s| {
+                let words = format!("{} {}", s.title, s.note);
+                s.rows.into_iter().map(move |r| (page, r.title, format!("{words} {}", r.note)))
+            })
+        })
+        .collect();
+    let stays = |e: &Entry| {
+        e.title == e.page || STAY.iter().find(|(page, _)| *page == e.page).map_or(true, |(_, rows)| rows.contains(&e.title))
+    };
+    let mut out: Vec<Entry> = ENTRIES
+        .iter()
+        .filter(|e| desktop.is_none() || stays(e))
+        .map(|e| Entry { title: e.title, page: e.page, keywords: e.keywords })
+        .collect();
+    for (page, title, words) in own {
+        if out.iter().any(|e| e.page == page && e.title == title) {
+            continue;
+        }
+        let known = ENTRIES.iter().find(|e| e.page == page && e.title == title).map(|e| e.keywords).unwrap_or("");
+        out.push(Entry { title: title.leak(), page, keywords: format!("{known} {words}").leak() });
+    }
+    out
+}
+
+/// What can be found on this computer. Made once: the desktop does not change while the app runs.
+pub fn entries() -> &'static [Entry] {
+    static ALL: std::sync::OnceLock<Vec<Entry>> = std::sync::OnceLock::new();
+    match crate::backend::desktop_env::other_than_plasma() {
+        None => ENTRIES,
+        d => ALL.get_or_init(|| entries_for(d)),
+    }
+}
+
 // ── The results popover under the search box ────────────────────────────────────────────────────────────────────
 
 /// Show matching settings under `entry` as the user types. `icon_of` gives a page's icon name; `on_pick` is called when a
@@ -382,7 +435,7 @@ pub fn attach(
                 list.remove(&c);
             }
             let q = entry.text().to_string();
-            let mut hits = find(ENTRIES, &q, 8);
+            let mut hits = find(entries(), &q, 8);
             if !crate::pages::zohara_ai::visible() {
                 hits.retain(|h| h.page != "Zohara Agent");
             }

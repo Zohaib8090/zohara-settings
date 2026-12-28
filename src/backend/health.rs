@@ -417,8 +417,10 @@ fn pipeline_checks() -> Vec<Check> {
     v.push(check("system_state", ok, detail));
     let sddm = run("systemctl", &["is-active", "sddm"]).unwrap_or_default().trim().to_string();
     v.push(check("login_manager", sddm == "active", sddm));
-    let plasma = Command::new("pgrep").args(["-x", "plasmashell"]).output().map(|o| o.status.success()).unwrap_or(false);
-    v.push(check("desktop", plasma, if plasma { "plasmashell running" } else { "plasmashell not running" }));
+    // the program of the desktop that is signed in to; Plasma's when that is not known
+    let program = crate::backend::desktop_env::current().unwrap_or(crate::backend::desktop_env::Desktop::Plasma).program();
+    let there = Command::new("pgrep").args(["-x", program]).output().map(|o| o.status.success()).unwrap_or(false);
+    v.push(check("desktop", there, format!("{program} {}", if there { "running" } else { "not running" })));
     let audio = run("wpctl", &["status"]).unwrap_or_default();
     let sinks = audio.lines().filter(|l| l.contains("[vol:")).count();
     v.push(check("audio", sinks > 0, format!("{sinks} audio device(s)")));

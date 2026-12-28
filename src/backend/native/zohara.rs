@@ -60,9 +60,14 @@ pub fn state_file(name: &str) -> Option<String> {
 /// `zohara-shell --check-settings`; an older one would open a second shell for it.
 const SHELL_OWN: &str = "/usr/share/zohara/desktop.toml";
 
+/// The same, but not in the tests: they must say the same on a computer that has the desktop.
+fn shell_own() -> &'static Path {
+    Path::new(if cfg!(test) { "/nonexistent" } else { SHELL_OWN })
+}
+
 /// The shell's file, or what the shell does while nobody has chosen anything.
 pub fn shell_text() -> Option<String> {
-    let own = || std::fs::read_to_string(SHELL_OWN).ok();
+    let own = || std::fs::read_to_string(shell_own()).ok();
     match std::fs::read_to_string(shell_file()) {
         Ok(t) => Some(t),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => own(),
@@ -79,7 +84,7 @@ pub fn change_shell(edit: impl Fn(&str) -> Result<String, String>) -> Result<(),
     if new == text && file.is_file() {
         return Ok(());
     }
-    if Path::new(SHELL_OWN).is_file() {
+    if shell_own().is_file() {
         let dir = file.parent().ok_or("There is no folder for the settings.")?;
         std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e}).", dir.display()))?;
         let trial = dir.join(format!(".desktop.toml.check.{}", std::process::id()));
@@ -406,7 +411,10 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(50));
                 let now = std::fs::read_to_string(&f).unwrap_or_default();
                 if now != last {
-                    std::fs::write(&s, if now.contains("bad") { "refused\n/x\nunknown field `bad`\n" } else { "" }).unwrap();
+                    // in one go, as the compositor does it: half an answer reads as "taken"
+                    let half = s.with_extension("half");
+                    std::fs::write(&half, if now.contains("bad") { "refused\n/x\nunknown field `bad`\n" } else { "" }).unwrap();
+                    std::fs::rename(&half, &s).unwrap();
                     last = now;
                 }
             }

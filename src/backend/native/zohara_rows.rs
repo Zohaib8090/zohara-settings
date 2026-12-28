@@ -2,7 +2,7 @@
 //! compositor has switched on now. `later` marks keys that older builds of the compositor do not know: they refuse the whole
 //! file for one, so the row is only there where the compositor says what it thinks of the file.
 
-use super::{choice, clock, number, row, section, slider, switch, times, Kind, Place, Section, Value};
+use super::{choice, clock, number, row, section, sizes, slider, switch, times, Kind, Place, Row, Section, Value};
 
 fn toml(table: &'static str, key: &'static str, default: impl Into<Value>) -> Place {
     Place::Toml { table, key, default: default.into(), new: false }
@@ -16,6 +16,36 @@ fn shell(path: &'static str, key: &'static str, default: impl Into<Value>) -> Pl
     Place::Shell { path, key, default: Some(default.into()) }
 }
 
+fn part(part: &'static str, key: &'static str, default: impl Into<Value>) -> Place {
+    Place::Part { part, key, default: default.into() }
+}
+
+fn colour(title: &str, note: &str, place: Place) -> Row {
+    row(title, note, Kind::Colour, place)
+}
+
+/// Sizes that the desktop chooses by itself until one is set.
+const ICONS: [i64; 9] = [16, 18, 20, 22, 24, 28, 32, 40, 48];
+/// The clock's words, in the form the desktop reads.
+const CLOCKS: [(&str, &str); 7] = [
+    ("As the desktop", ""),
+    ("14:05", "%H:%M"),
+    ("14:05:09", "%H:%M:%S"),
+    ("2:05 PM", "%-I:%M %p"),
+    ("Mon 14:05", "%a %H:%M"),
+    ("Mon 2:05 PM", "%a %-I:%M %p"),
+    ("28 Dec 14:05", "%-d %b %H:%M"),
+];
+const CLOCK_LINES: [(&str, &str); 6] = [
+    ("None", ""),
+    ("28/12/2026", "%d/%m/%Y"),
+    ("12/28/2026", "%m/%d/%Y"),
+    ("2026-12-28", "%Y-%m-%d"),
+    ("Mon 28 Dec", "%a %-d %b"),
+    ("Monday", "%A"),
+];
+const LETTERS: [i64; 10] = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24];
+const ROUND: [i64; 9] = [0, 4, 8, 12, 16, 20, 24, 32, 48];
 
 pub fn sections(page: &str) -> Vec<Section> {
     match page {
@@ -35,18 +65,43 @@ pub fn sections(page: &str) -> Vec<Section> {
         "Touchpad" => touchpad(),
         "Keyboard" => keyboard(),
         "Accessibility" => accessibility(),
-        "Privacy & security" => vec![section(
+        "Privacy & security" => captures(),
+        "Accounts" => lock(),
+        _ => Vec::new(),
+    }
+}
+
+fn captures() -> Vec<Section> {
+    vec![
+        section(
             "Screenshots",
             "",
             vec![
                 switch("Copy each picture", "It is on the clipboard at once", toml("screenshots", "copy", true)),
                 switch("Show a card with the picture", "", toml("screenshots", "card", true)),
                 row("Folder", "Empty: Screenshots in your pictures folder", Kind::Text, toml("screenshots", "folder", "")),
+                choice("A picked colour is copied as", "", &[("#RRGGBB", "hex"), ("rgb(r, g, b)", "rgb")], later("colour_pick", "form", "hex")),
             ],
-        )],
-        "Accounts" => lock(),
-        _ => Vec::new(),
-    }
+        ),
+        section(
+            "Screen recording",
+            "Super + Shift + R starts one, and stops it",
+            vec![
+                choice("Pictures a second", "", &[("30", 30i64), ("60", 60i64)], later("recording", "fps", 30i64)),
+                switch("Record the computer's sound", "", later("recording", "computer_sound", true)),
+                switch("Record the microphone", "The sign on the taskbar shows it", later("recording", "microphone", false)),
+                switch("Record the pointer", "", later("recording", "pointer", true)),
+                switch("Ring each click", "", later("recording", "clicks", false)),
+                number("Count down first", "Seconds, 0 to start at once", (0.0, 10.0, 1.0), later("recording", "countdown", 3i64)),
+                choice("Encoding", "Automatic uses the graphics card where it can", &[("Automatic", "auto"), ("Processor only", "software")], later("recording", "encoder", "auto")),
+                switch("Show a card with the recording", "", later("recording", "card", true)),
+                row("Folder", "Empty: Screen recordings in your videos folder", Kind::Text, later("recording", "folder", "")),
+                number("Stop when less is free", "In MB", (100.0, 100000.0, 100.0), later("recording", "min_free_mb", 500i64)),
+                switch("Instant replay", "Keeps the last moments ready; Super + Alt + G saves them", later("recording", "replay", false)),
+                number("Seconds it keeps", "", (10.0, 120.0, 5.0), later("recording", "replay_seconds", 30i64)),
+            ],
+        ),
+    ]
 }
 
 fn display() -> Vec<Section> {
@@ -81,6 +136,7 @@ fn display() -> Vec<Section> {
                 ),
                 choice("Tablet mode", "", &[("When folded", "auto"), ("On", "on"), ("Off", "off")], later("tablet", "mode", "auto")),
                 switch("Touch screen", "", later("touchscreen", "enabled", true)),
+                switch("Show where fingers touch", "", later("touchscreen", "show_touches", false)),
             ],
         ),
     ]
@@ -94,8 +150,18 @@ fn notifications() -> Vec<Section> {
             "",
             vec![
                 number("Pop-up duration", "Seconds before a notification disappears", (1.0, 60.0, 1.0), shell("notifications", "popup_seconds", 5i64)),
+                choice(
+                    "Corner of the pop-ups",
+                    "By itself: the right corner beside the taskbar",
+                    &[("By itself", "auto"), ("Top left", "top-left"), ("Top right", "top-right"), ("Bottom left", "bottom-left"), ("Bottom right", "bottom-right")],
+                    shell("notifications", "corner", "auto"),
+                ),
+                number("Pop-ups at once", "The others wait in the list", (1.0, 8.0, 1.0), shell("notifications", "most", 4i64)),
                 switch("Hide what they say while the screen is locked", "", shell("notifications", "hide_when_locked", true)),
                 switch("Quiet while a window is full screen", "", shell("notifications", "quiet_fullscreen", true)),
+                switch("Quiet while the screen is shared", "", shell("notifications", "quiet_sharing", true)),
+                quiet("Quiet hours from", "quiet_from"),
+                quiet("Quiet hours until", "quiet_to"),
             ],
         ),
         section(
@@ -112,9 +178,39 @@ fn notifications() -> Vec<Section> {
                 card("Touch screen", "touchscreen"),
                 card("Rotation lock", "rotation_lock"),
                 card("Music", "media"),
+                card("Charger", "charger"),
+            ],
+        ),
+        section(
+            "Volume and light card",
+            "The card that comes with a volume or brightness key",
+            vec![
+                choice("Place", "", &[("Bottom", "bottom"), ("Top", "top"), ("Middle", "center")], shell("osd", "place", "bottom")),
+                number("Milliseconds it stays", "", (500.0, 10000.0, 250.0), shell("osd", "shown_ms", 1500i64)),
+            ],
+        ),
+        section(
+            "Size of the pop-ups",
+            "",
+            vec![
+                number("Width", "", (240.0, 640.0, 10.0), shell("ui.notifications", "width", 360i64)),
+                number("Icons", "", (12.0, 96.0, 2.0), shell("ui.notifications", "icon", 40i64)),
+                number("Text", "", (6.0, 48.0, 1.0), shell("ui.notifications", "text", 13i64)),
+                number("Room between them", "", (0.0, 48.0, 1.0), shell("ui.notifications", "spacing", 8i64)),
+                number("Room inside", "", (0.0, 32.0, 1.0), shell("ui.notifications", "padding", 12i64)),
+                sizes("Round corners", "", "As the look", &ROUND, shell("ui.notifications", "radius", "")),
             ],
         ),
     ]
+}
+
+/// The quiet hours: the shell takes both times or none, so the first one chosen brings the other.
+fn quiet(title: &str, key: &'static str) -> Row {
+    let mut r = clock(title, "Notifications wait in the list", |h, m| Value::Text(format!("{h:02}:{m:02}")), shell("notifications", key, ""));
+    if let Kind::Choice(options) = &mut r.kind {
+        options.insert(0, ("Off".into(), "".into()));
+    }
+    r
 }
 
 fn power() -> Vec<Section> {
@@ -131,13 +227,41 @@ fn power() -> Vec<Section> {
             ],
         ),
         section(
+            "On battery",
+            "",
+            vec![
+                number("Battery saver starts at", "Percent left, 0 for never", (0.0, 50.0, 5.0), later("power", "battery_saver_percent", 20i64)),
+                number("Screen light while saving", "Percent of what it was", (30.0, 100.0, 5.0), later("power", "battery_saver_brightness", 70i64)),
+                number("Darker without the charger", "Percent less light, 0 for the same", (0.0, 60.0, 5.0), later("power", "dim_on_battery", 0i64)),
+                choice(
+                    "Sleep",
+                    "",
+                    &[("Sleep only", "sleep"), ("Then hibernate", "sleep-then-hibernate")],
+                    later("power", "sleep_mode", "sleep"),
+                ),
+                choice(
+                    "Keyboard light off after",
+                    "Without a key pressed",
+                    &[("Never", 0i64), ("5 seconds", 5), ("10 seconds", 10), ("30 seconds", 30), ("1 minute", 60), ("5 minutes", 300)],
+                    later("power", "keyboard_light_off_after", 0i64),
+                ),
+            ],
+        ),
+        section(
             "Lid and buttons",
             "",
             vec![
                 choice(
                     "Power button",
                     "",
-                    &[("Sleep", "sleep"), ("Power menu", "menu"), ("Lock the screen", "lock"), ("Shut down", "shutdown"), ("Do nothing", "nothing")],
+                    &[
+                        ("Sleep", "sleep"),
+                        ("Hibernate", "hibernate"),
+                        ("Power menu", "menu"),
+                        ("Lock the screen", "lock"),
+                        ("Shut down", "shutdown"),
+                        ("Do nothing", "nothing"),
+                    ],
                     later("power", "power_button", "sleep"),
                 ),
                 choice("Closing the lid", "", &[("Sleep", "sleep"), ("Lock the screen", "lock"), ("Do nothing", "nothing")], later("power", "lid_close", "sleep")),
@@ -181,6 +305,7 @@ fn personalization() -> Vec<Section> {
                     &[("Fill the screen", "fill"), ("Whole picture", "fit"), ("Stretch", "stretch"), ("Centre", "center"), ("Tile", "tile")],
                     later("appearance", "wallpaper_fit", "fill"),
                 ),
+                colour("Colour round it", "Where the picture does not reach", later("appearance", "wallpaper_colour", "#000000")),
             ],
         ),
         section(
@@ -188,14 +313,20 @@ fn personalization() -> Vec<Section> {
             "",
             vec![
                 choice("Dark or light", "", &[("Dark", "dark"), ("Light", "light")], shell("look", "mode", "dark")),
+                colour("Accent colour", "Marks, badges and what is chosen", shell("look", "accent", "#4c8dff")),
+                slider("Bars and menus", "How much shows through", (0.2, 1.0, 0.05), ("Clear", "Solid"), shell("look.glass", "opacity", 0.85)),
+                switch("Clear menus and notifications", "Off: they are nearly solid", shell("look.glass", "blur", false)),
+                number("Round corners of bars and menus", "", (0.0, 32.0, 1.0), shell("look.glass", "radius", 8i64)),
                 switch("Animations", "", toml("appearance", "animations", true)),
+                slider("Speed of animations", "1 is the usual speed", (0.25, 4.0, 0.25), ("Slow", "Fast"), later("appearance", "animation_speed", 1.0)),
                 number("Round corners of windows", "0 is square", (0.0, 24.0, 1.0), toml("appearance", "corner_radius", 8i64)),
                 switch("Shadows of windows", "", later("appearance", "shadow", true)),
                 number("Size of the shadows", "", (4.0, 64.0, 2.0), later("appearance", "shadow_size", 24i64)),
                 slider("Strength of the shadows", "", (0.0, 1.0, 0.05), ("Light", "Dark"), later("appearance", "shadow_strength", 0.35)),
+                colour("Colour of the shadows", "", later("appearance", "shadow_colour", "#000000")),
                 switch("Dim the windows not in use", "", later("appearance", "dim_inactive", false)),
                 switch("Dim a window behind its question", "", toml("appearance", "dim_parent", false)),
-                number("Pointer size", "", (16.0, 96.0, 8.0), shell("ui.cursor", "size", 24i64)),
+                number("Pointer size", "", (12.0, 128.0, 4.0), shell("ui.cursor", "size", 24i64)),
             ],
         ),
         section(
@@ -214,8 +345,89 @@ fn personalization() -> Vec<Section> {
                     &[("Never", "always"), ("Always", "auto-hide"), ("Behind a window", "dodge-windows")],
                     Place::Shell { path: "bar", key: "visibility", default: None },
                 ),
-                number("Height", "In pixels", (24.0, 96.0, 1.0), Place::Shell { path: "bar", key: "size", default: None }),
-                switch("Recommended in the start menu", "", shell("launcher", "recommended", true)),
+                number("Thickness", "", (24.0, 128.0, 1.0), Place::Shell { path: "bar", key: "size", default: None }),
+                choice("Length", "", &[("The whole edge", "fill"), ("As its parts need", "fit")], Place::Shell { path: "bar", key: "length", default: None }),
+                choice(
+                    "A short bar sits",
+                    "",
+                    &[("At the start", "start"), ("In the middle", "center"), ("At the end", "end")],
+                    Place::Shell { path: "bar", key: "align", default: None },
+                ),
+                switch("Floating", "Away from the edge, with round corners", Place::Shell { path: "bar", key: "floating", default: None }),
+                number("Distance from the edge", "Of a floating bar", (0.0, 128.0, 1.0), Place::Shell { path: "bar", key: "margin", default: None }),
+                choice("On which screens", "", &[("The main one", "primary"), ("Every screen", "all")], Place::Shell { path: "bar", key: "screen", default: None }),
+                sizes("Icons", "", "Automatic", &ICONS, shell("bar.sizes", "icon", "")),
+                sizes("Text", "", "Automatic", &LETTERS, shell("bar.sizes", "text", "")),
+                number("Room between the parts", "", (0.0, 48.0, 1.0), shell("bar.sizes", "spacing", 8i64)),
+                number("Room inside the edges", "", (0.0, 32.0, 1.0), shell("bar.sizes", "padding", 0i64)),
+                sizes("Round corners when floating", "", "As the look", &ROUND, shell("bar.sizes", "radius", "")),
+            ],
+        ),
+        section(
+            "Taskbar and clock",
+            "",
+            vec![
+                switch("One button for each program", "Off: one for each window", part("tasks", "group", true)),
+                switch("Pictures of the windows", "While the pointer rests on a button", part("tasks", "thumbnails", true)),
+                switch("Only the windows of this desktop", "", later("windows", "taskbar_this_desktop", false)),
+                choice(
+                    "Words on the buttons",
+                    "",
+                    &[("Title of the window", "title"), ("Name of the program", "program"), ("None, only the icon", "none")],
+                    shell("taskbar", "labels", "title"),
+                ),
+                choice("Click on the window in use", "", &[("Minimize it", "minimise"), ("Nothing", "keep")], shell("taskbar", "active_click", "minimise")),
+                choice(
+                    "Middle click on a button",
+                    "",
+                    &[("Another window", "new-window"), ("Close the window", "close"), ("Nothing", "nothing")],
+                    shell("taskbar", "middle_click", "new-window"),
+                ),
+                choice(
+                    "Wheel over the taskbar",
+                    "",
+                    &[("Next window", "windows"), ("Volume", "volume"), ("Nothing", "nothing")],
+                    shell("taskbar", "wheel", "windows"),
+                ),
+                number("Hiding taskbar: wait before it comes", "Milliseconds at the edge", (0.0, 3000.0, 50.0), shell("taskbar", "show_after_ms", 0i64)),
+                number("Hiding taskbar: wait before it goes", "Milliseconds", (0.0, 3000.0, 50.0), shell("taskbar", "hide_after_ms", 250i64)),
+                switch("24-hour clock", "", part("clock", "use_24h", true)),
+                choice("Clock", "On a bar at the top or bottom", &CLOCKS, shell("clock", "format", "")),
+                choice("Second line of the clock", "", &CLOCK_LINES, shell("clock", "second_line", "")),
+                switch("Count of notifications", "On the bell", part("notifications", "show_count", true)),
+                sizes("Tray icons before the arrow", "", "Automatic", &[0, 1, 2, 3, 4, 5, 6, 8, 10, 12], part("tray", "max_visible", "")),
+            ],
+        ),
+        section(
+            "Start menu",
+            "",
+            vec![
+                number("Width", "", (320.0, 1600.0, 20.0), shell("launcher", "width", 520i64)),
+                number("Height", "", (320.0, 1400.0, 20.0), shell("ui.menu", "height", 520i64)),
+                number("Programs in a line", "", (2.0, 10.0, 1.0), shell("ui.menu", "columns", 4i64)),
+                number("Icons", "", (12.0, 96.0, 2.0), shell("ui.menu", "icon", 32i64)),
+                sizes("Text", "", "Automatic", &LETTERS, shell("ui.menu", "text", "")),
+                number("Spacing", "", (0.0, 48.0, 1.0), shell("ui.menu", "spacing", 10i64)),
+                sizes("Round corners", "", "As the look", &ROUND, shell("ui.menu", "radius", "")),
+                switch("Recommended", "", shell("launcher", "recommended", true)),
+                switch("Programs used often come first", "Off: nothing is counted", shell("launcher", "rank_by_use", true)),
+            ],
+        ),
+        section(
+            "Window frames",
+            "For windows that the desktop frames. Programs that draw their own title bar keep it",
+            vec![
+                number("Title bar", "Height", (16.0, 64.0, 1.0), shell("ui.titlebar", "height", 32i64)),
+                number("Text", "", (6.0, 48.0, 1.0), shell("ui.titlebar", "text", 13i64)),
+                number("Size of the buttons", "", (8.0, 48.0, 1.0), shell("ui.buttons", "size", 20i64)),
+                number("Room between the buttons", "", (0.0, 32.0, 1.0), shell("ui.buttons", "spacing", 8i64)),
+                number("Border", "0 for none", (0.0, 16.0, 1.0), shell("ui.border", "width", 1i64)),
+                number("Gap round snapped windows", "", (0.0, 64.0, 1.0), shell("ui.window", "gap", 0i64)),
+                sizes("Width of new windows", "", "The program's own", &[640, 800, 900, 1024, 1280, 1600], shell("ui.window", "width", "")),
+                sizes("Height of new windows", "", "The program's own", &[480, 600, 700, 800, 900, 1080], shell("ui.window", "height", "")),
+                number("Menu: width", "Of the menu on the title bar", (140.0, 480.0, 10.0), shell("ui.window_menu", "width", 200i64)),
+                number("Menu: height of an entry", "", (20.0, 64.0, 2.0), shell("ui.window_menu", "row", 32i64)),
+                number("Menu: text", "", (6.0, 48.0, 1.0), shell("ui.window_menu", "text", 13i64)),
             ],
         ),
         section(
@@ -229,12 +441,16 @@ fn personalization() -> Vec<Section> {
                     &[("When it is clicked", "click"), ("Under the pointer", "follows-mouse")],
                     toml("windows", "focus", "click"),
                 ),
+                number("Rest before that", "Milliseconds under the pointer", (0.0, 2000.0, 50.0), toml("windows", "focus_delay", 150i64)),
+                sizes("Come to the front after", "Milliseconds under the pointer", "Never", &[0, 150, 300, 500, 1000, 2000], toml("windows", "raise_delay", "")),
                 choice("New windows open", "", &[("Step by step", "cascade"), ("In the centre", "center")], toml("windows", "place", "cascade")),
                 switch("Open where they were closed", "", toml("windows", "remember", false)),
                 switch("Snap layouts", "On the maximize button and with Super + Z", toml("windows", "snap_layouts", true)),
                 switch("Offer the other windows after a snap", "", toml("appearance", "snap_assist", true)),
                 switch("Shake a window to minimize the others", "", toml("windows", "shake", true)),
                 switch("Show the size while a window is resized", "", toml("windows", "show_size", true)),
+                switch("Show the place while a window is moved", "", toml("windows", "show_size_moving", false)),
+                switch("Drag a window to the next desktop", "Hold it against the side of the screen", later("windows", "drag_to_desktop", false)),
                 choice("Alt + Tab shows", "", &[("Pictures", "thumbnails"), ("A list", "list")], later("windows", "switcher", "thumbnails")),
                 switch("Alt + Tab shows the chosen window", "", later("windows", "switcher_peek", true)),
                 switch("Menu on the desktop", "With a right click on the wallpaper", later("windows", "desktop_menu", true)),
@@ -247,6 +463,7 @@ fn personalization() -> Vec<Section> {
             vec![
                 number("How many", "", (1.0, 16.0, 1.0), toml("desktops", "count", 4i64)),
                 switch("Add and remove them as needed", "", toml("desktops", "dynamic", false)),
+                row("Names", "With commas between them", Kind::Names, toml("desktops", "names", Value::List(Vec::new()))),
             ],
         ),
         section(
@@ -262,6 +479,16 @@ fn personalization() -> Vec<Section> {
     ]
 }
 
+/// What the device does by itself until it is told otherwise.
+fn own(title: &str, note: &str, options: &[(&str, Value)], place: Place) -> Row {
+    let all: Vec<(&str, Value)> = std::iter::once(("As the device has it", Value::from(""))).chain(options.iter().cloned()).collect();
+    choice(title, note, &all, place)
+}
+
+fn own_switch(title: &str, note: &str, place: Place) -> Row {
+    own(title, note, &[("On", true.into()), ("Off", false.into())], place)
+}
+
 fn mouse() -> Vec<Section> {
     vec![section(
         "Mouse",
@@ -274,6 +501,18 @@ fn mouse() -> Vec<Section> {
             switch("Left-handed", "The right button is the main one", toml("mouse", "left_handed", false)),
             number("Hide the pointer after", "Seconds without a movement, 0 for never", (0.0, 600.0, 1.0), toml("mouse", "hide_after", 0i64)),
             switch("Hide the pointer while typing", "", toml("mouse", "hide_while_typing", false)),
+            sizes("Double-click time", "Milliseconds", "Automatic", &[200, 300, 400, 500, 700, 1000, 1500], later("mouse", "double_click_ms", "")),
+            own_switch("Both buttons together are the middle one", "", later("mouse", "middle_emulation", "")),
+        ],
+    ),
+    section(
+        "Pointing stick",
+        "The small stick between the keys of some laptops",
+        vec![
+            slider("Speed", "", (-1.0, 1.0, 0.1), ("Slower", "Faster"), later("trackpoint", "speed", 0.0)),
+            choice("Stick acceleration", "", &[("As the mouse", ""), ("Faster for quick moves", "adaptive"), ("None", "flat")], later("trackpoint", "acceleration", "")),
+            own_switch("Stick: natural scrolling", "", later("trackpoint", "natural_scroll", "")),
+            own_switch("Stick: both buttons are the middle one", "", later("trackpoint", "middle_emulation", "")),
         ],
     )]
 }
@@ -292,6 +531,23 @@ fn touchpad() -> Vec<Section> {
                 switch("Off while a mouse is plugged in", "", toml("touchpad", "off_with_mouse", false)),
                 choice("Right click", "", &[("Bottom right corner", "corner"), ("Two fingers", "two_fingers")], toml("touchpad", "secondary_click", "corner")),
                 switch("Left-handed", "", toml("touchpad", "left_handed", false)),
+                choice("Acceleration", "", &[("As the device has it", ""), ("Faster for quick moves", "adaptive"), ("None", "flat")], toml("touchpad", "acceleration", "")),
+                own("Scroll with", "", &[("Two fingers", "two-finger".into()), ("The edge", "edge".into()), ("Nothing", "none".into())], later("touchpad", "scroll_method", "")),
+                own(
+                    "Taps with 2 and 3 fingers",
+                    "",
+                    &[("Right, middle", "left-right-middle".into()), ("Middle, right", "left-middle-right".into())],
+                    later("touchpad", "tap_buttons", ""),
+                ),
+                own_switch("Tap and slide to drag", "", later("touchpad", "tap_drag", "")),
+                own(
+                    "Keep dragging",
+                    "When the finger is lifted",
+                    &[("No", "off".into()), ("For a moment", "timeout".into()), ("Until a tap", "sticky".into())],
+                    later("touchpad", "drag_lock", ""),
+                ),
+                switch("Drag with three fingers", "The swipes below then need four", later("touchpad", "three_finger_drag", false)),
+                own_switch("Off while the pointing stick is used", "", later("touchpad", "disable_while_trackpointing", "")),
             ],
         ),
         section(
@@ -300,9 +556,48 @@ fn touchpad() -> Vec<Section> {
             vec![
                 switch("Swipes with three and four fingers", "", later("gestures", "enabled", true)),
                 switch("The desktops follow your fingers", "", later("gestures", "natural", true)),
+                swipe("Three fingers sideways", "swipe_3_left_right", "desktops", true),
+                swipe("Three fingers up", "swipe_3_up", "overview", false),
+                swipe("Three fingers down", "swipe_3_down", "show-desktop", false),
+                swipe("Four fingers sideways", "swipe_4_left_right", "", true),
+                swipe("Four fingers up", "swipe_4_up", "", false),
+                swipe("Four fingers down", "swipe_4_down", "", false),
+            ],
+        ),
+        section(
+            "Swipes from the edge of a touch screen",
+            "",
+            vec![
+                swipe("From the left", "edge_left", "overview", false),
+                swipe("From the right", "edge_right", "notifications", false),
+                swipe("From the top", "edge_top", "none", false),
+                swipe("From the bottom", "edge_bottom", "start-menu", false),
             ],
         ),
     ]
+}
+
+/// What a swipe does. Four fingers do what three do until they are told otherwise.
+fn swipe(title: &str, key: &'static str, usual: &'static str, sideways: bool) -> Row {
+    let mut options = vec![
+        ("Nothing", "none"),
+        ("Window overview", "overview"),
+        ("Show the desktop", "show-desktop"),
+        ("Start menu", "start-menu"),
+        ("Notifications", "notifications"),
+        ("Quick settings", "quick-settings"),
+        ("Clipboard history", "clipboard"),
+        ("Switch windows", "next-window"),
+        ("Lock the screen", "lock"),
+        ("Play or pause", "media-play-pause"),
+    ];
+    if sideways {
+        options.insert(1, ("Change the desktop", "desktops"));
+    }
+    if usual.is_empty() {
+        options.insert(0, ("As with three", ""));
+    }
+    choice(title, "", &options, later("gestures", key, usual))
 }
 
 fn keyboard() -> Vec<Section> {
@@ -313,6 +608,8 @@ fn keyboard() -> Vec<Section> {
             number("Repeat delay", "Milliseconds before a held key starts repeating", (100.0, 2000.0, 50.0), toml("keyboard", "repeat_delay", 200i64)),
             number("Repeat rate", "Characters per second while repeating, 0 for no repeat", (0.0, 100.0, 1.0), toml("keyboard", "repeat_rate", 25i64)),
             switch("Num Lock on after sign-in", "", toml("keyboard", "num_lock", false)),
+            switch("Each window keeps its own layout", "", later("keyboard", "per_window", false)),
+            row("Terminal program", "Empty: foot. Super + Enter opens it", Kind::Text, toml("programs", "terminal", "")),
             choice(
                 "On-screen keyboard",
                 "",
@@ -357,6 +654,10 @@ fn accessibility() -> Vec<Section> {
                 live("Slow keys", "A key counts only when it is held", "slow-keys"),
                 live("Bounce keys", "The same key again too soon is left out", "bounce-keys"),
                 live("Mouse keys", "The number pad moves the pointer", "mouse-keys"),
+                number("Slow keys: hold for", "Milliseconds", (100.0, 2000.0, 50.0), later("accessibility", "slow_delay_ms", 300i64)),
+                number("Bounce keys: wait for", "Milliseconds", (100.0, 2000.0, 50.0), later("accessibility", "bounce_delay_ms", 500i64)),
+                number("Mouse keys: first step", "Pixels for each press", (1.0, 50.0, 1.0), later("accessibility", "mouse_speed", 6.0)),
+                switch("The magnifier glides", "Off: it jumps", later("accessibility", "magnifier_smooth", true)),
             ],
         ),
     ]

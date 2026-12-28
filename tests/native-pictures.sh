@@ -57,9 +57,17 @@ session() {
             shot "$(printf %02d $n)-$(echo "$page" | tr "A-Z &" "a-z--" | tr -s -)"
         done
         # the end of the longest page, and the shortcuts window
+        first=$(cat "$XDG_CONFIG_HOME"/zohara/*.toml 2>/dev/null | sha256sum)
         zohara-settings --page Personalization; sleep 2
         xdotool mousemove 800 700; for s in $(seq 1 60); do xdotool click 5; done; sleep 1
         shot 20-personalization-end
+        # scrolling a page changes nothing on it, whatever the pointer passes over
+        before=$first
+        for x in 900 1150; do
+            zohara-settings --page Home; sleep 1; zohara-settings --page Personalization; sleep 2
+            xdotool mousemove $x 1000; for s in $(seq 1 40); do xdotool click 5; sleep 0.05; done; sleep 2
+        done
+        [ "$before" = "$(cat "$XDG_CONFIG_HOME"/zohara/*.toml 2>/dev/null | sha256sum)" ] && echo "$name: scrolling changed nothing" || echo "$name: FAIL scrolling changed a setting"
         zohara-settings --page Keyboard; sleep 2
         xdotool mousemove 740 235 click 1; sleep 3
         shot 21-shortcuts

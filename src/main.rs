@@ -2,6 +2,7 @@ mod pages;
 mod backend;
 mod theme;
 mod search;
+mod wheel;
 mod sysupdate;
 
 use gtk4::prelude::*;
@@ -757,6 +758,7 @@ fn build_ui(app: &adw::Application) {
         });
     }
 
+    wheel::scrolls_the_page(&window);
     window.present();
 
     if let Some(page) = START_PAGE.get() {

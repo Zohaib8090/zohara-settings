@@ -486,7 +486,7 @@ fn personalization() -> Vec<Section> {
                 choice(
                     "Drag a window to an edge",
                     "",
-                    &[("Halves and whole screen", "all"), ("Only at the sides", "sides"), ("Nothing", "off")],
+                    &[("Half or whole screen", "all"), ("Only at the sides", "sides"), ("Nothing", "off")],
                     later("windows", "drag_snap", "all"),
                 ),
                 switch("Shake a window to minimize the others", "", toml("windows", "shake", true)),

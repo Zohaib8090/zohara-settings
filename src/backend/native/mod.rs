@@ -359,6 +359,8 @@ mod tests {
         for d in OTHERS {
             for r in PAGES.iter().flat_map(|p| sections(d, p)).flat_map(|s| s.rows) {
                 let own = match r.place {
+                    // shared by every desktop without one of its own for it
+                    Place::Gs { schema: zohara_rows::PROGRAMS, .. } => Desktop::Zohara,
                     Place::Gs { .. } | Place::GsPanels { .. } | Place::GsCorner { .. } => Desktop::Cinnamon,
                     Place::Xf { .. } | Place::XfPictures { .. } => Desktop::Xfce,
                     _ => Desktop::Zohara,

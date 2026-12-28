@@ -2,7 +2,7 @@
 //! compositor has switched on now. `later` marks keys that older builds of the compositor do not know: they refuse the whole
 //! file for one, so the row is only there where the compositor says what it thinks of the file.
 
-use super::{choice, clock, number, row, section, sizes, slider, switch, times, Kind, Place, Row, Section, Value};
+use super::{choice, clock, installed, names, number, row, section, sizes, slider, switch, times, Kind, Place, Row, Section, Value};
 
 fn toml(table: &'static str, key: &'static str, default: impl Into<Value>) -> Place {
     Place::Toml { table, key, default: default.into(), new: false }
@@ -26,6 +26,11 @@ fn colour(title: &str, note: &str, place: Place) -> Row {
 
 /// Sizes that the desktop chooses by itself until one is set.
 const ICONS: [i64; 9] = [16, 18, 20, 22, 24, 28, 32, 40, 48];
+/// Where GTK programs, and the desktop's own shell among them, look for their icons and fonts.
+pub const PROGRAMS: &str = "org.gnome.desktop.interface";
+/// How windows come and go.
+const WAYS: [(&str, &str); 6] =
+    [("From below", "rise"), ("From above", "drop"), ("From the left", "from-left"), ("From the right", "from-right"), ("Fade", "fade"), ("At once", "none")];
 /// The clock's words, in the form the desktop reads.
 const CLOCKS: [(&str, &str); 7] = [
     ("As the desktop", ""),
@@ -319,6 +324,9 @@ fn personalization() -> Vec<Section> {
                 number("Round corners of bars and menus", "", (0.0, 32.0, 1.0), shell("look.glass", "radius", 8i64)),
                 switch("Animations", "", toml("appearance", "animations", true)),
                 slider("Speed of animations", "1 is the usual speed", (0.25, 4.0, 0.25), ("Slow", "Fast"), later("appearance", "animation_speed", 1.0)),
+                choice("Windows open", "Menus come the same way", &WAYS, later("appearance", "open_animation", "rise")),
+                choice("Windows close", "", &WAYS, later("appearance", "close_animation", "rise")),
+                choice("Windows are minimized", "", &WAYS, later("appearance", "minimise_animation", "rise")),
                 number("Round corners of windows", "0 is square", (0.0, 24.0, 1.0), toml("appearance", "corner_radius", 8i64)),
                 switch("Shadows of windows", "", later("appearance", "shadow", true)),
                 number("Size of the shadows", "", (4.0, 64.0, 2.0), later("appearance", "shadow_size", 24i64)),
@@ -361,6 +369,16 @@ fn personalization() -> Vec<Section> {
                 number("Room between the parts", "", (0.0, 48.0, 1.0), shell("bar.sizes", "spacing", 8i64)),
                 number("Room inside the edges", "", (0.0, 32.0, 1.0), shell("bar.sizes", "padding", 0i64)),
                 sizes("Round corners when floating", "", "As the look", &ROUND, shell("bar.sizes", "radius", "")),
+            ],
+        ),
+        section(
+            "Icons and fonts",
+            "For the desktop itself and for programs that follow GNOME's settings",
+            vec![
+                names("Icons", "", installed::icons(), "Adwaita", Place::Gs { schema: PROGRAMS, key: "icon-theme" }),
+                row("Font", "", Kind::Font, Place::Gs { schema: PROGRAMS, key: "font-name" }),
+                row("Font of documents", "", Kind::Font, Place::Gs { schema: PROGRAMS, key: "document-font-name" }),
+                row("Font of code and terminals", "", Kind::Font, Place::Gs { schema: PROGRAMS, key: "monospace-font-name" }),
             ],
         ),
         section(

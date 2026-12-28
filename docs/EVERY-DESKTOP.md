@@ -45,8 +45,19 @@ no answer are older ones: there only the keys that they know are shown (`toml` a
 What can be switched while it runs (night light, sticky keys, text size, colour filter) goes over its control socket, the same way
 its quick settings do it. The compositor remembers those by itself.
 
-`desktop.toml` (bars, dark or light, pointer size) is only there once a size was chosen in the desktop's own "Desktop sizes"
-window. Until then Personalization has a button that opens it.
+`desktop.toml` (bars, parts, look, taskbar, clock, notifications) is written the first time something in it is changed. The
+desktop's package has the settings it starts with in `/usr/share/zohara/desktop.toml`: the rows show them until then, and the
+first change starts from that file. Where the file is, a changed text is first given to `zohara-shell --check-settings`, and only
+saved when the shell would take it. Older builds have neither: there Personalization has a button that opens the desktop's own
+"Desktop sizes" window, and nothing is written before that.
+
+An empty choice ("Automatic", "As the look") takes its key out of the file. Quiet hours are two keys that go together.
+
+"Parts of the bars" on the Personalization page moves, adds and removes the parts of each bar (`toml_file::change_parts`); a part
+keeps its own options and comments when it moves.
+
+`cargo test live_zohara -- --ignored` with `ZOHARA_SESSION` and `ZOHARA_SHELL` set to the desktop's two programs gives every value
+of every row to them. It needs no screen.
 
 ### Screens
 

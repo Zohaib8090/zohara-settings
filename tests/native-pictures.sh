@@ -72,7 +72,8 @@ session() {
 zohara_files() {
     export WAYLAND_DISPLAY=nothing-1
     printf '# my own notes\n[power]\nscreen_off_after = 300 # five minutes\n' > "$XDG_CONFIG_HOME/zohara/compositor.toml"
-    printf 'schema = 1\n[look]\nmode = "dark"\n[[bar]]\nedge = "bottom"\nsize = 40\nvisibility = "always"\n' > "$XDG_CONFIG_HOME/zohara/desktop.toml"
+    # where the desktop's package is installed Settings starts from its own file, as for a new person
+    [ -f /usr/share/zohara/desktop.toml ] || printf 'schema = 1\n[look]\nmode = "dark"\n[[bar]]\nedge = "bottom"\nsize = 40\nvisibility = "always"\n' > "$XDG_CONFIG_HOME/zohara/desktop.toml"
     : > "$XDG_RUNTIME_DIR/zohara-settings-notice-nothing-1"
     printf 'sticky-keys off\nslow-keys off\nbounce-keys off\nmouse-keys off\nlocate-pointer off\nshake-pointer off\nmagnifier 0\ncolour-filter off\nanimations on\n' > "$XDG_RUNTIME_DIR/zohara-access-nothing-1"
     echo off > "$XDG_RUNTIME_DIR/zohara-night-light-nothing-1"

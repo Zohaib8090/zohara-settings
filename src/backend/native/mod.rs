@@ -94,6 +94,9 @@ pub enum Place {
     Toml { table: &'static str, key: &'static str, default: Value, new: bool },
     /// Zohara's shell: a key of `desktop.toml`, which exists once a look or a size was chosen.
     Shell { path: &'static str, key: &'static str, default: Option<Value> },
+    /// Zohara's shell: a key of the parts of one kind (`[[bar.part]]` with this `type`), on every bar. Only there while such a
+    /// part is on a bar.
+    Part { part: &'static str, key: &'static str, default: Value },
     /// Zohara's compositor while it runs: a line of its state file, changed over its control socket.
     Live { word: &'static str },
 }
@@ -113,6 +116,10 @@ pub enum Kind {
     Font,
     /// A picture file; `uri`: stored as `file://...`.
     Picture { uri: bool },
+    /// `#rrggbb`.
+    Colour,
+    /// Several names, written with commas between them.
+    Names,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -176,6 +183,13 @@ pub fn number(title: &str, note: &str, (min, max, step): (f64, f64, f64), place:
 
 pub fn slider(title: &str, note: &str, (min, max, step): (f64, f64, f64), ends: (&'static str, &'static str), place: Place) -> Row {
     row(title, note, Kind::Slider { min, max, step, ends }, place)
+}
+
+/// A size that the desktop chooses by itself while nothing is set: the empty text takes the key out of the file.
+pub fn sizes(title: &str, note: &str, unset: &str, found: &[i64], place: Place) -> Row {
+    let mut options: Vec<(String, Value)> = vec![(unset.into(), "".into())];
+    options.extend(found.iter().map(|n| (n.to_string(), (*n).into())));
+    row(title, note, Kind::Choice(options), place)
 }
 
 /// Names of files or folders, which are their own values. `default` is always one of them.
@@ -243,7 +257,7 @@ pub fn load(places: &[Place]) -> Vec<Option<Value>> {
             Place::Gs { .. } | Place::GsPanels { .. } | Place::GsCorner { .. } => cinnamon.read(p),
             Place::Xf { channel, prop, default, .. } => xfce.read(channel, prop, default),
             Place::XfPictures { what, default, .. } => xfce.read_pictures(what, default),
-            Place::Toml { .. } | Place::Shell { .. } | Place::Live { .. } => zohara.read(p),
+            Place::Toml { .. } | Place::Shell { .. } | Place::Part { .. } | Place::Live { .. } => zohara.read(p),
         })
         .collect()
 }
@@ -254,7 +268,7 @@ pub fn save(place: &Place, value: &Value) -> Result<(), String> {
         Place::Gs { .. } | Place::GsPanels { .. } | Place::GsCorner { .. } => cinnamon::save(place, value),
         Place::Xf { channel, prop, ty, .. } => xfce::save(channel, prop, ty, value),
         Place::XfPictures { what, ty, .. } => xfce::save_pictures(what, ty, value),
-        Place::Toml { .. } | Place::Shell { .. } | Place::Live { .. } => zohara::save(place, value),
+        Place::Toml { .. } | Place::Shell { .. } | Place::Part { .. } | Place::Live { .. } => zohara::save(place, value),
     }
 }
 
@@ -320,6 +334,7 @@ mod tests {
                 for r in sections(d, page).into_iter().flat_map(|s| s.rows) {
                     let default = match &r.place {
                         Place::Xf { default, .. } | Place::XfPictures { default, .. } | Place::Toml { default, .. } => default.clone(),
+                        Place::Part { default, .. } => default.clone(),
                         Place::Shell { default: Some(v), .. } => v.clone(),
                         _ => continue,
                     };
@@ -330,6 +345,8 @@ mod tests {
                         Kind::Number { min, max, scale, .. } => default.number().is_some_and(|n| (*min..=*max).contains(&(n / scale))),
                         Kind::Slider { min, max, .. } => default.number().is_some_and(|n| (*min..=*max).contains(&n)),
                         Kind::Text | Kind::Font | Kind::Picture { .. } => default.text().is_some(),
+                        Kind::Colour => default.text().is_some_and(|t| t.len() == 7 && t.starts_with('#')),
+                        Kind::Names => matches!(default, Value::List(_)),
                     };
                     assert!(fits, "{d:?} {page}: {} starts with {default:?}", r.title);
                 }
@@ -378,6 +395,28 @@ mod tests {
         assert_eq!(o[2].1, Value::Int(600));
     }
 
+    /// Values of this kind to try: the ends, or every choice.
+    fn tries(kind: &Kind, old: &Value) -> Vec<Value> {
+        match kind {
+            Kind::Switch { on, off } => vec![on.clone(), off.clone()],
+            Kind::Choice(o) if o.len() <= 12 => o.iter().map(|(_, v)| v.clone()).collect(),
+            Kind::Choice(o) => vec![o[0].1.clone(), o[o.len() - 1].1.clone()],
+            Kind::Number { min, max, scale, .. } => {
+                let v = |n: f64| if matches!(old, Value::Int(_)) { Value::Int((n * scale) as i64) } else { Value::Float(n * scale) };
+                vec![v(*min), v(*max)]
+            }
+            Kind::Slider { min, max, .. } => {
+                let v = |n: f64| if matches!(old, Value::Int(_)) { Value::Int(n as i64) } else { Value::Float(n) };
+                vec![v(*min), v(*max)]
+            }
+            Kind::Text => vec!["it's a \"test\"".into(), "".into()],
+            Kind::Font => vec!["Sans Bold 11".into()],
+            Kind::Picture { .. } => vec!["/tmp/a picture.png".into()],
+            Kind::Colour => vec!["#1a2b3c".into()],
+            Kind::Names => vec![Value::List(vec!["Work".into(), "My home".into()]), Value::List(vec![])],
+        }
+    }
+
     /// Every row against the real thing: `NATIVE_DESKTOP=cinnamon` or `xfce`, in a session bus of its own, with that desktop's
     /// packages installed. Each value of each row is written, read back and put back (.github/workflows/tests.yml runs it).
     #[test]
@@ -405,22 +444,7 @@ mod tests {
                             wrong.push(format!("{name}: starts with {old:?}, which is not in the list"));
                         }
                     }
-                    let tries: Vec<Value> = match &r.kind {
-                        Kind::Switch { on, off } => vec![on.clone(), off.clone()],
-                        Kind::Choice(o) if o.len() <= 12 => o.iter().map(|(_, v)| v.clone()).collect(),
-                        Kind::Choice(o) => vec![o[0].1.clone(), o[o.len() - 1].1.clone()],
-                        Kind::Number { min, max, scale, .. } => {
-                            let v = |n: f64| if matches!(old, Value::Int(_)) { Value::Int((n * scale) as i64) } else { Value::Float(n * scale) };
-                            vec![v(*min), v(*max)]
-                        }
-                        Kind::Slider { min, max, .. } => {
-                            let v = |n: f64| if matches!(old, Value::Int(_)) { Value::Int(n as i64) } else { Value::Float(n) };
-                            vec![v(*min), v(*max)]
-                        }
-                        Kind::Text => vec!["it's a \"test\"".into(), "".into()],
-                        Kind::Font => vec!["Sans Bold 11".into()],
-                        Kind::Picture { .. } => vec!["/tmp/a picture.png".into()],
-                    };
+                    let tries = tries(&r.kind, &old);
                     for v in tries {
                         values += 1;
                         if let Err(e) = save(&r.place, &v) {
@@ -455,5 +479,59 @@ mod tests {
         keys::save(&actions, a, None).unwrap();
         keys::save_layouts(Desktop::Cinnamon, &[("us".into(), "".into()), ("pk".into(), "snd".into())]).unwrap();
         assert_eq!(keys::layouts(Desktop::Cinnamon).unwrap()[1], ("pk".to_string(), "snd".to_string()));
+    }
+
+    /// Every value of every row for Zohara's desktop, read by the desktop itself: `ZOHARA_SESSION` and `ZOHARA_SHELL` are its two
+    /// programs, new enough for `--check-settings`.
+    #[test]
+    #[ignore]
+    fn live_zohara_takes_every_value_of_every_row() {
+        let program = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+        let (session, shell) = (program("ZOHARA_SESSION"), program("ZOHARA_SHELL"));
+        let dir = std::env::temp_dir().join(format!("zohara-rows-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let own = std::process::Command::new(&shell).args(["--config-dir", "/nonexistent", "--print-settings"]).output().unwrap();
+        let own = String::from_utf8(own.stdout).unwrap();
+        let (mut rows, mut values, mut wrong) = (0, 0, Vec::new());
+        for page in PAGES {
+            for s in sections(Desktop::Zohara, page) {
+                for r in s.rows {
+                    let name = format!("{page} > {} > {}", s.title, r.title);
+                    let (base, checker) = match &r.place {
+                        Place::Toml { .. } => ("", &session),
+                        Place::Shell { .. } | Place::Part { .. } => (own.as_str(), &shell),
+                        _ => continue,
+                    };
+                    rows += 1;
+                    let Some(old) = zohara::value_in(base, &r.place) else {
+                        wrong.push(format!("{name}: not in the file the desktop comes with"));
+                        continue;
+                    };
+                    for v in tries(&r.kind, &old) {
+                        values += 1;
+                        let text = match zohara::with_value(base, &r.place, &v) {
+                            Ok(t) => t,
+                            Err(e) => {
+                                wrong.push(format!("{name} = {v:?}: {e}"));
+                                continue;
+                            }
+                        };
+                        let file = dir.join("settings.toml");
+                        std::fs::write(&file, &text).unwrap();
+                        let said = std::process::Command::new(checker).arg("--check-settings").arg(&file).output().unwrap();
+                        if !said.status.success() {
+                            wrong.push(format!("{name} = {v:?}: {}", String::from_utf8_lossy(&said.stderr).trim()));
+                        }
+                        let back = zohara::value_in(&text, &r.place);
+                        if !back.as_ref().is_some_and(|b| b.same(&v)) {
+                            wrong.push(format!("{name} = {v:?}: reads as {back:?}"));
+                        }
+                    }
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("Zohara: {rows} rows, {values} values taken by the desktop");
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }

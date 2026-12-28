@@ -56,6 +56,43 @@ pub fn state_file(name: &str) -> Option<String> {
     std::fs::read_to_string(runtime(name)?).ok()
 }
 
+/// The bars and the look the desktop comes with, as its package leaves them. A desktop that has this file also answers
+/// `zohara-shell --check-settings`; an older one would open a second shell for it.
+const SHELL_OWN: &str = "/usr/share/zohara/desktop.toml";
+
+/// The shell's file, or what the shell does while nobody has chosen anything.
+pub fn shell_text() -> Option<String> {
+    let own = || std::fs::read_to_string(SHELL_OWN).ok();
+    match std::fs::read_to_string(shell_file()) {
+        Ok(t) => Some(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => own(),
+        Err(_) => None,
+    }
+}
+
+/// Changes `desktop.toml` with `edit`. The shell is asked first whether it would use the result.
+pub fn change_shell(edit: impl Fn(&str) -> Result<String, String>) -> Result<(), String> {
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let file = shell_file();
+    let text = shell_text().ok_or_else(|| format!("{} could not be read.", file.display()))?;
+    let new = edit(&text)?;
+    if new == text && file.is_file() {
+        return Ok(());
+    }
+    if Path::new(SHELL_OWN).is_file() {
+        let dir = file.parent().ok_or("There is no folder for the settings.")?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e}).", dir.display()))?;
+        let trial = dir.join(format!(".desktop.toml.check.{}", std::process::id()));
+        let said = std::fs::write(&trial, &new).and_then(|()| std::process::Command::new("zohara-shell").arg("--check-settings").arg(&trial).output());
+        let _ = std::fs::remove_file(&trial);
+        let said = said.map_err(|e| format!("The desktop could not be asked about it ({e})."))?;
+        if !said.status.success() {
+            return Err(format!("The desktop does not take it: {}", String::from_utf8_lossy(&said.stderr).trim()));
+        }
+    }
+    write_whole(&file, &new)
+}
+
 pub fn compositor_text() -> String {
     std::fs::read_to_string(config("compositor.toml")).unwrap_or_default()
 }
@@ -211,6 +248,48 @@ fn live_now(word: &str) -> Option<Value> {
     live_value(word, &file("zohara-access"), &file("zohara-night-light"), &file("zohara-text-size"))
 }
 
+/// The value of a row in the text of its file: what is written, or what the desktop does without it. `None`: not for this file.
+pub fn value_in(text: &str, place: &Place) -> Option<Value> {
+    match place {
+        Place::Toml { table, key, default, .. } => Some(toml_file::read(text, table, written(text, table, key)).unwrap_or_else(|| default.clone())),
+        Place::Shell { path, key, default } => {
+            // two bars cannot all go to the same edge: with more than one, each is placed in Desktop sizes
+            if (*path, *key) == ("bar", "edge") && toml_file::how_many(text, path) > 1 {
+                return None;
+            }
+            toml_file::read(text, path, key).or_else(|| default.clone())
+        }
+        Place::Part { part, key, default } => Some(toml_file::read_part(text, part, key)?.unwrap_or_else(|| default.clone())),
+        _ => None,
+    }
+}
+
+/// The text of the file with the row's value in it. An empty text takes the key out: the desktop's own choice counts again.
+pub fn with_value(text: &str, place: &Place, value: &Value) -> Result<String, String> {
+    let kept = (value.text() != Some("")).then_some(value);
+    match place {
+        Place::Toml { table, key, .. } => {
+            toml_file::edit(text, &[Change::new(&table.split('.').collect::<Vec<_>>(), written(text, table, key), kept)])
+        }
+        Place::Shell { path, key, .. } => {
+            let table: Vec<&str> = path.split('.').collect();
+            let mut changes = vec![Change::new(&table, key, kept)];
+            // the quiet hours are a pair: the shell refuses one without the other
+            let (other, usual) = match *key {
+                "quiet_from" => ("quiet_to", Value::from("07:00")),
+                "quiet_to" => ("quiet_from", Value::from("22:00")),
+                _ => ("", Value::Bool(false)),
+            };
+            if !other.is_empty() && (kept.is_none() || toml_file::read(text, path, other).is_none()) {
+                changes.push(Change::new(&table, other, kept.map(|_| &usual)));
+            }
+            toml_file::edit(text, &changes)
+        }
+        Place::Part { part, key, .. } => toml_file::edit_part(text, part, key, kept),
+        _ => Err("Not a setting in a file.".into()),
+    }
+}
+
 #[derive(Default)]
 pub struct Reader {
     compositor: Option<String>,
@@ -221,21 +300,13 @@ pub struct Reader {
 impl Reader {
     pub fn read(&mut self, place: &Place) -> Option<Value> {
         match place {
-            Place::Toml { table, key, default, new } => {
+            Place::Toml { new, .. } => {
                 if *new && !*self.answers.get_or_insert_with(answers) {
                     return None;
                 }
-                let text = self.compositor.get_or_insert_with(compositor_text);
-                Some(toml_file::read(text, table, written(text, table, key)).unwrap_or_else(|| default.clone()))
+                value_in(self.compositor.get_or_insert_with(compositor_text), place)
             }
-            Place::Shell { path, key, default } => {
-                let text = self.shell.get_or_insert_with(|| std::fs::read_to_string(shell_file()).ok()).as_deref()?;
-                // two bars cannot all go to the same edge: with more than one, each is placed in Desktop sizes
-                if (*path, *key) == ("bar", "edge") && toml_file::how_many(text, path) > 1 {
-                    return None;
-                }
-                toml_file::read(text, path, key).or_else(|| default.clone())
-            }
+            Place::Shell { .. } | Place::Part { .. } => value_in(self.shell.get_or_insert_with(shell_text).as_deref()?, place),
             Place::Live { word } => live_now(word),
             _ => None,
         }
@@ -244,14 +315,8 @@ impl Reader {
 
 pub fn save(place: &Place, value: &Value) -> Result<(), String> {
     match place {
-        Place::Toml { table, key, .. } => change_compositor(&[(table, key, Some(value.clone()))]),
-        Place::Shell { path, key, .. } => {
-            let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-            let file = shell_file();
-            let text = std::fs::read_to_string(&file).map_err(|e| format!("{} could not be read ({e}).", file.display()))?;
-            let table: Vec<&str> = path.split('.').collect();
-            write_whole(&file, &toml_file::edit(&text, &[Change::new(&table, key, Some(value))])?)
-        }
+        Place::Toml { .. } => change_with(|text| with_value(text, place, value)),
+        Place::Shell { .. } | Place::Part { .. } => change_shell(|text| with_value(text, place, value)),
         Place::Live { word } => {
             let how = match value {
                 Value::Bool(b) => if *b { "on" } else { "off" }.to_string(),
@@ -371,5 +436,25 @@ mod tests {
         stop.store(true, Ordering::Relaxed);
         looks.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quiet_hours_come_and_go_as_a_pair() {
+        let place = |key| Place::Shell { path: "notifications", key, default: Some("".into()) };
+        let on = with_value("schema = 1\n", &place("quiet_from"), &"21:30".into()).unwrap();
+        assert_eq!(value_in(&on, &place("quiet_from")), Some("21:30".into()));
+        assert_eq!(value_in(&on, &place("quiet_to")), Some("07:00".into()));
+        let on = with_value(&on, &place("quiet_to"), &"06:00".into()).unwrap();
+        assert_eq!(value_in(&on, &place("quiet_from")), Some("21:30".into()));
+        let off = with_value(&on, &place("quiet_from"), &"".into()).unwrap();
+        assert!(!off.contains("quiet_"), "{off}");
+    }
+
+    #[test]
+    fn an_empty_choice_takes_the_key_out() {
+        let place = Place::Shell { path: "ui.menu", key: "icon", default: Some("".into()) };
+        let set = with_value("schema = 1\n", &place, &40i64.into()).unwrap();
+        assert_eq!(value_in(&set, &place), Some(40i64.into()));
+        assert_eq!(value_in(&with_value(&set, &place, &"".into()).unwrap(), &place), Some("".into()));
     }
 }

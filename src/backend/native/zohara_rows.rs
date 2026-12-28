@@ -52,6 +52,12 @@ const CLOCK_LINES: [(&str, &str); 6] = [
 const LETTERS: [i64; 10] = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24];
 const ROUND: [i64; 9] = [0, 4, 8, 12, 16, 20, 24, 32, 48];
 
+/// The pointers there are, after the one the system chooses.
+fn pointers() -> Vec<(String, Value)> {
+    let found = installed::pointers().into_iter().map(|n| (n.clone(), Value::Text(n)));
+    std::iter::once(("As the system".to_string(), "".into())).chain(found).collect()
+}
+
 pub fn sections(page: &str) -> Vec<Section> {
     match page {
         "Display" => display(),
@@ -227,6 +233,7 @@ fn power() -> Vec<Section> {
             vec![
                 times("Turn the screen off", "", &after, 60, toml("power", "screen_off_after", 600i64)),
                 number("Dim it first", "Seconds before the screen goes off, 0 for never", (0.0, 120.0, 5.0), later("power", "dim_before_off", 15i64)),
+                slider("How dark it is dimmed", "", (0.1, 0.9, 0.05), ("Light", "Dark"), later("power", "dim_strength", 0.5)),
                 times("Sleep, plugged in", "", &after, 60, toml("power", "suspend_after", 0i64)),
                 times("Sleep, on battery", "", &after, 60, toml("power", "suspend_after_on_battery", 900i64)),
             ],
@@ -334,7 +341,9 @@ fn personalization() -> Vec<Section> {
                 colour("Colour of the shadows", "", later("appearance", "shadow_colour", "#000000")),
                 switch("Dim the windows not in use", "", later("appearance", "dim_inactive", false)),
                 switch("Dim a window behind its question", "", toml("appearance", "dim_parent", false)),
+                slider("How dark dimmed windows are", "", (0.1, 0.9, 0.05), ("Light", "Dark"), later("appearance", "dim_strength", 0.4)),
                 number("Pointer size", "", (12.0, 128.0, 4.0), shell("ui.cursor", "size", 24i64)),
+                row("Pointer", "Programs that are open show it after they are started again", Kind::Choice(pointers()), later("mouse", "pointer_theme", "")),
             ],
         ),
         section(
@@ -465,6 +474,12 @@ fn personalization() -> Vec<Section> {
                 switch("Open where they were closed", "", toml("windows", "remember", false)),
                 switch("Snap layouts", "On the maximize button and with Super + Z", toml("windows", "snap_layouts", true)),
                 switch("Offer the other windows after a snap", "", toml("appearance", "snap_assist", true)),
+                choice(
+                    "Drag a window to an edge",
+                    "",
+                    &[("Halves and whole screen", "all"), ("Only at the sides", "sides"), ("Nothing", "off")],
+                    later("windows", "drag_snap", "all"),
+                ),
                 switch("Shake a window to minimize the others", "", toml("windows", "shake", true)),
                 switch("Show the size while a window is resized", "", toml("windows", "show_size", true)),
                 switch("Show the place while a window is moved", "", toml("windows", "show_size_moving", false)),

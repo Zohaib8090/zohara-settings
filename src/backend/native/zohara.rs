@@ -405,8 +405,9 @@ mod tests {
         std::fs::write(&said, "").unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let (f, s, st) = (file.clone(), said.clone(), stop.clone());
+        // read before the thread starts: a slow start would take the first change for how it was
+        let mut last = std::fs::read_to_string(&f).unwrap_or_default();
         let looks = std::thread::spawn(move || {
-            let mut last = std::fs::read_to_string(&f).unwrap_or_default();
             while !st.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(50));
                 let now = std::fs::read_to_string(&f).unwrap_or_default();

@@ -31,6 +31,15 @@ pub const PROGRAMS: &str = "org.gnome.desktop.interface";
 /// How windows come and go.
 const WAYS: [(&str, &str); 6] =
     [("From below", "rise"), ("From above", "drop"), ("From the left", "from-left"), ("From the right", "from-right"), ("Fade", "fade"), ("At once", "none")];
+const WAYS_DOWN: [(&str, &str); 7] = [
+    ("To the taskbar button", "to-button"),
+    ("Downwards", "rise"),
+    ("Upwards", "drop"),
+    ("To the left", "from-left"),
+    ("To the right", "from-right"),
+    ("Fade", "fade"),
+    ("At once", "none"),
+];
 /// The clock's words, in the form the desktop reads.
 const CLOCKS: [(&str, &str); 7] = [
     ("As the desktop", ""),
@@ -333,7 +342,7 @@ fn personalization() -> Vec<Section> {
                 slider("Speed of animations", "1 is the usual speed", (0.25, 4.0, 0.25), ("Slow", "Fast"), later("appearance", "animation_speed", 1.0)),
                 choice("Windows open", "Menus come the same way", &WAYS, later("appearance", "open_animation", "rise")),
                 choice("Windows close", "", &WAYS, later("appearance", "close_animation", "rise")),
-                choice("Windows are minimized", "", &WAYS, later("appearance", "minimise_animation", "rise")),
+                choice("Windows are minimized", "", &WAYS_DOWN, later("appearance", "minimise_animation", "to-button")),
                 number("Round corners of windows", "0 is square", (0.0, 24.0, 1.0), toml("appearance", "corner_radius", 8i64)),
                 switch("Shadows of windows", "", later("appearance", "shadow", true)),
                 number("Size of the shadows", "", (4.0, 64.0, 2.0), later("appearance", "shadow_size", 24i64)),

@@ -2,7 +2,7 @@
 //! were.
 
 use super::Value;
-use toml_edit::{Array, DocumentMut, Item, Table, TableLike};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, TableLike};
 
 /// The value of `key` in `[table]` (dots go deeper: `ui.cursor`). In a list of tables (`[[bar]]`) the first one's.
 pub fn read(text: &str, table: &str, key: &str) -> Option<Value> {
@@ -123,6 +123,101 @@ fn put(table: &mut dyn TableLike, key: &str, value: Option<toml_edit::Value>) {
     }
 }
 
+// ── The parts of the bars: `[[bar.part]]`, each with its kind in `type` ─────
+
+fn kind_of(part: &Table) -> &str {
+    part.get("type").and_then(Item::as_str).unwrap_or("")
+}
+
+/// A key of the first part of this kind, on whichever bar it is. `Some(None)`: the part is there, the key is not.
+pub fn read_part(text: &str, kind: &str, key: &str) -> Option<Option<Value>> {
+    let doc: DocumentMut = text.parse().ok()?;
+    let bars = doc.get("bar")?.as_array_of_tables()?;
+    let mut parts = bars.iter().filter_map(|b| b.get("part")?.as_array_of_tables()).flat_map(|l| l.iter());
+    let part = parts.find(|p| kind_of(p) == kind)?;
+    Some(part.get(key).and_then(to_value))
+}
+
+/// Changes a key of every part of this kind, on every bar.
+pub fn edit_part(text: &str, kind: &str, key: &str, value: Option<&Value>) -> Result<String, String> {
+    let mut found = false;
+    let new = with_bars(text, |bars| {
+        for part in bars.iter_mut().filter_map(|b| b.get_mut("part")?.as_array_of_tables_mut()).flat_map(|l| l.iter_mut()) {
+            if kind_of(part) == kind {
+                put(part, key, value.map(to_item));
+                found = true;
+            }
+        }
+        Ok(())
+    })?;
+    if found { Ok(new) } else { Err("That part is on no bar now.".into()) }
+}
+
+/// Each bar's name and the kinds of its parts, in their order.
+pub fn bars(text: &str) -> Vec<(String, Vec<String>)> {
+    let Ok(doc) = text.parse::<DocumentMut>() else { return Vec::new() };
+    let Some(bars) = doc.get("bar").and_then(Item::as_array_of_tables) else { return Vec::new() };
+    bars.iter()
+        .map(|b| {
+            let parts = b.get("part").and_then(Item::as_array_of_tables);
+            let kinds = parts.map(|l| l.iter().map(|p| kind_of(p).to_string()).collect()).unwrap_or_default();
+            (b.get("id").and_then(Item::as_str).unwrap_or("").to_string(), kinds)
+        })
+        .collect()
+}
+
+/// What can be done to the parts of one bar. The numbers count from the start of the bar.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PartChange {
+    Swap(usize, usize),
+    Remove(usize),
+    Add(&'static str),
+}
+
+/// `before`: the bar's parts as the person saw them. Another program may have changed them since; then nothing is done.
+pub fn change_parts(text: &str, bar: usize, before: &[String], what: &PartChange) -> Result<String, String> {
+    with_bars(text, |bars| {
+        let moved = || "The bar has changed in the meantime.".to_string();
+        let bar = bars.get_mut(bar).ok_or_else(moved)?;
+        if bar.get("part").is_none() {
+            bar.insert("part", Item::ArrayOfTables(ArrayOfTables::new()));
+        }
+        let list = bar.get_mut("part").and_then(Item::as_array_of_tables_mut).ok_or("The parts of the bar are written in a way this app does not change.")?;
+        if !list.iter().map(kind_of).eq(before.iter().map(String::as_str)) {
+            return Err(moved());
+        }
+        let mut parts: Vec<Table> = list.iter().cloned().collect();
+        // a table is written where it stood in the file: the places stay, and the parts change places
+        let mut places: Vec<Option<isize>> = parts.iter().map(Table::position).collect();
+        match what {
+            PartChange::Swap(a, b) if *a < parts.len() && *b < parts.len() => parts.swap(*a, *b),
+            PartChange::Remove(at) if *at < parts.len() => {
+                parts.remove(*at);
+                places.remove(*at);
+            }
+            PartChange::Add(kind) => {
+                let mut new = Table::new();
+                new.insert("type", toml_edit::value(*kind));
+                places.push(places.last().copied().flatten());
+                parts.push(new);
+            }
+            _ => return Err(moved()),
+        }
+        list.clear();
+        for (mut part, place) in parts.into_iter().zip(places) {
+            part.set_position(place);
+            list.push(part);
+        }
+        Ok(())
+    })
+}
+
+fn with_bars(text: &str, f: impl FnOnce(&mut ArrayOfTables) -> Result<(), String>) -> Result<String, String> {
+    let mut doc: DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| format!("It has a mistake in it: {}", e.message()))?;
+    f(doc.get_mut("bar").and_then(Item::as_array_of_tables_mut).ok_or("There is no bar in it.")?)?;
+    Ok(doc.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,5 +273,52 @@ mod tests {
         assert!(edit("[power\n", &[]).unwrap_err().contains("mistake"));
         assert_eq!(read("[power\n", "power", "x"), None);
         assert!(edit("power = 3\n", &[Change::new(&["power"], "x", Some(&true.into()))]).is_err());
+    }
+
+    const BARS: &str = "schema = 1\n\n[[bar]]\nid = \"main\"\n\n[[bar.part]]\ntype = \"tasks\"\ngroup = true\n\n[[bar.part]]\ntype = \"tray\"\n\n[[bar.part]]\n# mine\ntype = \"clock\"\n\n[bar.sizes]\nicon = 24\n\n[[bar]]\nid = \"top\"\n\n[[bar.part]]\ntype = \"clock\"\nuse_24h = false\n\n[launcher]\nwidth = 520\n";
+
+    fn kinds(text: &str, bar: usize) -> Vec<String> {
+        bars(text)[bar].1.clone()
+    }
+
+    #[test]
+    fn a_part_is_found_and_changed_on_every_bar() {
+        assert_eq!(read_part(BARS, "tasks", "group"), Some(Some(true.into())));
+        assert_eq!(read_part(BARS, "clock", "use_24h"), Some(None), "the first clock says nothing");
+        assert_eq!(read_part(BARS, "battery", "x"), None);
+        let new = edit_part(BARS, "clock", "use_24h", Some(&true.into())).unwrap();
+        assert_eq!(new.matches("use_24h = true").count(), 2, "{new}");
+        assert!(edit_part(BARS, "battery", "x", None).is_err());
+    }
+
+    #[test]
+    fn parts_change_places_go_and_come_and_the_rest_stays() {
+        assert_eq!(bars(BARS).iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["main", "top"]);
+        let was = kinds(BARS, 0);
+        let new = change_parts(BARS, 0, &was, &PartChange::Swap(0, 1)).unwrap();
+        assert_eq!(kinds(&new, 0), ["tray", "tasks", "clock"], "{new}");
+        assert_eq!(kinds(&new, 1), ["clock"]);
+        assert!(new.contains("# mine") && new.contains("[bar.sizes]\nicon = 24") && new.ends_with("[launcher]\nwidth = 520\n"), "{new}");
+        // back again: the same file
+        assert_eq!(change_parts(&new, 0, &kinds(&new, 0), &PartChange::Swap(1, 0)).unwrap(), BARS);
+
+        let new = change_parts(BARS, 0, &was, &PartChange::Add("show-desktop")).unwrap();
+        assert_eq!(kinds(&new, 0), ["tasks", "tray", "clock", "show-desktop"], "{new}");
+        assert_eq!(kinds(&new, 1), ["clock"], "{new}");
+        assert_eq!(read(&new, "bar.sizes", "icon"), Some(Value::Int(24)), "{new}");
+        let gone = change_parts(&new, 0, &kinds(&new, 0), &PartChange::Remove(3)).unwrap();
+        assert_eq!(gone, BARS);
+        let new = change_parts(BARS, 1, &kinds(BARS, 1), &PartChange::Remove(0)).unwrap();
+        assert!(kinds(&new, 1).is_empty());
+        let new = change_parts(&new, 1, &[], &PartChange::Add("clock")).unwrap();
+        assert_eq!((kinds(&new, 0), kinds(&new, 1)), (was.clone(), vec!["clock".to_string()]), "{new}");
+    }
+
+    #[test]
+    fn a_bar_that_changed_in_the_meantime_is_left_alone() {
+        assert!(change_parts(BARS, 0, &["clock".to_string()], &PartChange::Remove(0)).is_err());
+        assert!(change_parts(BARS, 5, &[], &PartChange::Add("clock")).is_err());
+        assert!(change_parts(BARS, 0, &kinds(BARS, 0), &PartChange::Swap(0, 9)).is_err());
+        assert!(change_parts("x = 1\n", 0, &[], &PartChange::Add("clock")).is_err());
     }
 }

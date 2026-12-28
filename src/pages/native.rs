@@ -221,6 +221,8 @@ fn build_row(r: Row, value: Value) -> gtk4::Widget {
         Kind::Text => entry_row(r, value).upcast(),
         Kind::Font => font_row(r, value).upcast(),
         Kind::Picture { uri } => picture_row(r, value, uri).upcast(),
+        Kind::Colour => colour_row(r, value).upcast(),
+        Kind::Names => names_row(r, value).upcast(),
     }
 }
 
@@ -405,6 +407,62 @@ fn font_row(r: Row, value: Value) -> adw::ActionRow {
     row
 }
 
+/// `#rrggbb` of a colour, and back. A colour written with its see-through part (`#rrggbbaa`) is shown too.
+fn hex(c: &gtk4::gdk::RGBA) -> String {
+    let part = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", part(c.red()), part(c.green()), part(c.blue()))
+}
+
+fn colour_row(r: Row, value: Value) -> adw::ActionRow {
+    let row = adw::ActionRow::new();
+    dress(&row, &r);
+    row.set_activatable(false);
+    let read = |v: &Value| v.text().and_then(|t| gtk4::gdk::RGBA::parse(t).ok()).unwrap_or(gtk4::gdk::RGBA::BLACK);
+    let pick = gtk4::ColorDialogButton::new(Some(gtk4::ColorDialog::builder().title(&r.title).with_alpha(false).build()));
+    pick.set_valign(gtk4::Align::Center);
+    pick.set_rgba(&read(&value));
+    pick.update_property(&[gtk4::accessible::Property::Label(&r.title)]);
+    row.add_suffix(&pick);
+    let saver = Saver::new(r.place, value, say_in(&row, &r.note));
+    let weak = pick.downgrade();
+    *saver.show.borrow_mut() = Some(Box::new(move |v| {
+        if let Some(p) = weak.upgrade() {
+            p.set_rgba(&read(v));
+        }
+    }));
+    pick.connect_rgba_notify(move |p| saver.save(Value::Text(hex(&p.rgba()))));
+    row
+}
+
+/// "Work, My home" and the names in it.
+fn names_of(text: &str) -> Vec<String> {
+    text.split(',').map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).collect()
+}
+
+fn names_row(r: Row, value: Value) -> adw::EntryRow {
+    let row = adw::EntryRow::new();
+    row.set_use_markup(false);
+    let title = if r.note.is_empty() { r.title.clone() } else { format!("{} ({})", r.title, r.note) };
+    row.set_title(&title);
+    let shown = |v: &Value| if let Value::List(l) = v { l.join(", ") } else { String::new() };
+    row.set_text(&shown(&value));
+    row.set_show_apply_button(true);
+    let weak = row.downgrade();
+    let saver = Saver::new(r.place, value, move |text| {
+        if let Some(r) = weak.upgrade() {
+            r.set_title(text.unwrap_or(&title));
+        }
+    });
+    let weak = row.downgrade();
+    *saver.show.borrow_mut() = Some(Box::new(move |v| {
+        if let Some(r) = weak.upgrade() {
+            r.set_text(&shown(v));
+        }
+    }));
+    row.connect_apply(move |r| saver.save(Value::List(names_of(&r.text()))));
+    row
+}
+
 /// The name of the picture in a path or a `file://` address.
 fn picture_name(value: &Value) -> String {
     let text = value.text().unwrap_or("");
@@ -462,14 +520,161 @@ pub fn personalization(desktop: Desktop, own: &[gtk4::Widget]) -> gtk4::Widget {
         here.add(w);
     }
     root.append(&here);
-    root.append(&sections(desktop, "Personalization"));
-    if desktop == Desktop::Zohara && !native::zohara::shell_file().is_file() {
-        root.append(&sizes_group());
+    let all = sections(desktop, "Personalization");
+    if desktop == Desktop::Zohara {
+        root.append(&jumps(desktop, &root));
+    }
+    root.append(&all);
+    if desktop == Desktop::Zohara {
+        match native::zohara::shell_text() {
+            Some(text) => root.append(&bar_parts(&text)),
+            None => root.append(&sizes_group()),
+        }
     }
     if let Some(g) = own_settings_group(desktop) {
         root.append(&g);
     }
     scroll.upcast()
+}
+
+fn children(of: &impl IsA<gtk4::Widget>) -> Vec<gtk4::Widget> {
+    std::iter::successors(of.as_ref().first_child(), |w| w.next_sibling()).collect()
+}
+
+/// A button for each section of a long page, which goes there.
+fn jumps(desktop: Desktop, root: &gtk4::Box) -> gtk4::FlowBox {
+    let flow = gtk4::FlowBox::new();
+    flow.set_selection_mode(gtk4::SelectionMode::None);
+    flow.set_max_children_per_line(20);
+    flow.set_column_spacing(6);
+    flow.set_row_spacing(6);
+    let mut names: Vec<String> = native::sections(desktop, "Personalization").into_iter().map(|s| s.title).collect();
+    names.push(PARTS_TITLE.to_string());
+    for name in names {
+        let button = gtk4::Button::with_label(&name);
+        button.add_css_class("pill-jump");
+        let root = root.downgrade();
+        button.connect_clicked(move |_| {
+            let wanted = glib::markup_escape_text(&name);
+            let found = root.upgrade().and_then(|r| {
+                // the sections stand in boxes of their own in the page's column
+                let boxes = children(&r);
+                let groups = boxes.iter().flat_map(|b| children(b)).chain(boxes.iter().cloned());
+                groups.into_iter().find(|w| w.downcast_ref::<adw::PreferencesGroup>().is_some_and(|g| g.title().starts_with(wanted.as_str())))
+            });
+            if let Some(w) = found {
+                crate::search::scroll_to_start(&w);
+            }
+        });
+        flow.append(&button);
+    }
+    flow
+}
+
+const PARTS_TITLE: &str = "Parts of the bars";
+
+/// What a bar can have on it, as people call it. Only the parts that do something today.
+const PARTS: [(&str, &str); 19] = [
+    ("launcher-button", "Start button"),
+    ("task-view", "Window overview"),
+    ("workspaces", "Desktops"),
+    ("tasks", "Windows"),
+    ("spacer", "Empty room"),
+    ("separator", "Line"),
+    ("tray", "Tray"),
+    ("quick-settings", "Quick settings"),
+    ("volume", "Volume"),
+    ("network", "Network"),
+    ("battery", "Battery"),
+    ("notifications", "Notifications"),
+    ("drives", "Drives"),
+    ("keyboard-layout", "Keyboard layout"),
+    ("clock", "Clock"),
+    ("show-desktop", "Show the desktop"),
+    ("screen-share", "Sign of a shared screen"),
+    ("recording", "Sign of a recording"),
+    ("island", "Island"),
+];
+
+fn part_name(kind: &str) -> &str {
+    PARTS.iter().find(|(k, _)| *k == kind).map_or(kind, |(_, n)| n)
+}
+
+/// The parts of each bar in their order, with buttons to move, remove and add them.
+fn bar_parts(text: &str) -> gtk4::Box {
+    let holder = gtk4::Box::new(gtk4::Orientation::Vertical, 24);
+    fill_parts(&holder, text, None);
+    holder
+}
+
+fn fill_parts(holder: &gtk4::Box, text: &str, trouble: Option<&str>) {
+    use native::toml_file::{bars, change_parts, PartChange};
+    while let Some(w) = holder.first_child() {
+        holder.remove(&w);
+    }
+    let all = bars(text);
+    let many = all.len() > 1;
+    for (at, (id, parts)) in all.into_iter().enumerate() {
+        let group = adw::PreferencesGroup::new();
+        group.set_title(&if many { glib::markup_escape_text(&format!("{PARTS_TITLE}: {id}")).to_string() } else { PARTS_TITLE.to_string() });
+        let note = "From the start of the bar to its end. The sign of a shared screen or a recording is always put on a bar";
+        group.set_description(Some(&glib::markup_escape_text(trouble.unwrap_or(note))));
+        let parts = Rc::new(parts);
+        let act: Rc<dyn Fn(PartChange)> = {
+            let (holder, parts) = (holder.downgrade(), parts.clone());
+            Rc::new(move |what| {
+                let (holder, parts) = (holder.clone(), parts.clone());
+                let before = parts.to_vec();
+                in_background(
+                    move || {
+                        let done = native::zohara::change_shell(|t| change_parts(t, at, &before, &what));
+                        (done, native::zohara::shell_text())
+                    },
+                    move |(done, now)| {
+                        if let (Some(holder), Some(now)) = (holder.upgrade(), now) {
+                            let why = done.err().map(|e| format!("Couldn't change it. {e}"));
+                            fill_parts(&holder, &now, why.as_deref());
+                        }
+                    },
+                );
+            })
+        };
+        for (i, kind) in parts.iter().enumerate() {
+            let name = part_name(kind).to_string();
+            let row = text_row(&name, "");
+            let mut button = |icon: &str, tip: String, able: bool, what: PartChange| {
+                let b = gtk4::Button::from_icon_name(icon);
+                b.set_valign(gtk4::Align::Center);
+                b.add_css_class("flat");
+                b.set_tooltip_text(Some(&tip));
+                b.update_property(&[gtk4::accessible::Property::Label(&tip)]);
+                b.set_sensitive(able);
+                let act = act.clone();
+                b.connect_clicked(move |_| act(what.clone()));
+                row.add_suffix(&b);
+            };
+            button("go-up-symbolic", format!("Move {name} towards the start"), i > 0, PartChange::Swap(i, i.saturating_sub(1)));
+            button("go-down-symbolic", format!("Move {name} towards the end"), i + 1 < parts.len(), PartChange::Swap(i, i + 1));
+            button("list-remove-symbolic", format!("Take {name} off the bar"), true, PartChange::Remove(i));
+            group.add(&row);
+        }
+        let add = adw::ComboRow::new();
+        add.set_use_markup(false);
+        add.set_title("Add a part");
+        add.set_subtitle("At the end of the bar");
+        // room and lines may come many times, the rest once
+        let left: Vec<(&'static str, &'static str)> =
+            PARTS.iter().filter(|(k, _)| matches!(*k, "spacer" | "separator") || !parts.iter().any(|p| p == k)).copied().collect();
+        let names: Vec<&str> = std::iter::once("Choose…").chain(left.iter().map(|(_, n)| *n)).collect();
+        add.set_model(Some(&gtk4::StringList::new(&names)));
+        add.connect_selected_notify(move |r| {
+            if let Some((kind, _)) = (r.selected() as usize).checked_sub(1).and_then(|i| left.get(i)) {
+                act(PartChange::Add(kind));
+            }
+        });
+        group.add(&add);
+        holder.append(&group);
+    }
 }
 
 /// Zohara's bars and look are in a file that its own window makes the first time.
@@ -686,6 +891,14 @@ mod tests {
         assert_eq!(stored(0.30000000000000004, 1.0, &Value::Float(0.0)), Value::Float(0.3));
         assert_eq!(plain(&Value::Float(1.25)), "1.25");
         assert_eq!(plain(&Value::from("")), "Not set");
+    }
+
+    #[test]
+    fn colours_and_names_are_written_as_the_desktop_reads_them() {
+        assert_eq!(hex(&gtk4::gdk::RGBA::parse("#1A2b3c").unwrap()), "#1a2b3c");
+        assert_eq!(hex(&gtk4::gdk::RGBA::parse("#ff000080").unwrap()), "#ff0000");
+        assert_eq!(names_of(" Work, My home,, "), ["Work", "My home"]);
+        assert!(names_of("  ").is_empty());
     }
 
     #[test]

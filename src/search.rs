@@ -608,3 +608,12 @@ fn scroll_to(w: &gtk4::Widget) {
     let target = b.y() as f64 - (adj.page_size() - b.height() as f64) / 2.0;
     adj.set_value(target.clamp(adj.lower(), (adj.upper() - adj.page_size()).max(adj.lower())));
 }
+
+/// Scroll the page so that `w`, which may be taller than the window, starts at the top.
+pub fn scroll_to_start(w: &gtk4::Widget) {
+    let Some(sw) = w.ancestor(gtk4::ScrolledWindow::static_type()).and_then(|a| a.downcast::<gtk4::ScrolledWindow>().ok()) else { return };
+    let Some(content) = sw.child().and_then(|v| v.downcast::<gtk4::Viewport>().ok()).and_then(|v| v.child()) else { return };
+    let Some(b) = w.compute_bounds(&content) else { return };
+    let adj = sw.vadjustment();
+    adj.set_value((b.y() as f64 - 12.0).clamp(adj.lower(), (adj.upper() - adj.page_size()).max(adj.lower())));
+}

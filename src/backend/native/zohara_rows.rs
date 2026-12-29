@@ -506,6 +506,7 @@ fn personalization() -> Vec<Section> {
                 number("How many", "", (1.0, 16.0, 1.0), toml("desktops", "count", 4i64)),
                 switch("Add and remove them as needed", "", toml("desktops", "dynamic", false)),
                 choice("Changing desktops", "The cube turns them like the sides of a box", &[("Slide", "slide"), ("Desktop cube", "cube")], later("desktops", "switch_style", "slide")),
+                choice("Desktops in the overview", "Where they stand while every window is shown", &[("Down the side", "side"), ("Along the top", "top")], later("desktops", "overview_strip", "side")),
                 row("Names", "With commas between them", Kind::Names, toml("desktops", "names", Value::List(Vec::new()))),
             ],
         ),

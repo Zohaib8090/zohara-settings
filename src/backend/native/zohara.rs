@@ -35,6 +35,11 @@ fn config_dir() -> PathBuf {
     }
 }
 
+/// The compositor's file.
+pub fn compositor_file() -> PathBuf {
+    config("compositor.toml")
+}
+
 /// Where the shell keeps the bars and the look. Not there until a size was chosen.
 pub fn shell_file() -> PathBuf {
     config("desktop.toml")

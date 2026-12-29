@@ -534,7 +534,18 @@ pub fn personalization(desktop: Desktop, own: &[gtk4::Widget]) -> gtk4::Widget {
     if let Some(g) = own_settings_group(desktop) {
         root.append(&g);
     }
-    scroll.upcast()
+    if desktop != Desktop::Zohara {
+        return scroll.upcast();
+    }
+    // the drawing stays in sight while the page under it is scrolled
+    let page = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    let preview = super::preview::widget();
+    preview.set_margin_top(12);
+    preview.set_margin_bottom(6);
+    scroll.set_vexpand(true);
+    page.append(&preview);
+    page.append(&scroll);
+    page.upcast()
 }
 
 fn children(of: &impl IsA<gtk4::Widget>) -> Vec<gtk4::Widget> {

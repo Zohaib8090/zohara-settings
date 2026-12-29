@@ -574,7 +574,7 @@ fn jumps(desktop: Desktop, root: &gtk4::Box) -> gtk4::FlowBox {
 const PARTS_TITLE: &str = "Parts of the bars";
 
 /// What a bar can have on it, as people call it. Only the parts that do something today.
-const PARTS: [(&str, &str); 19] = [
+const PARTS: [(&str, &str); 24] = [
     ("launcher-button", "Start button"),
     ("task-view", "Window overview"),
     ("workspaces", "Desktops"),
@@ -590,6 +590,11 @@ const PARTS: [(&str, &str); 19] = [
     ("drives", "Drives"),
     ("keyboard-layout", "Keyboard layout"),
     ("clock", "Clock"),
+    ("calendar", "Date"),
+    ("search", "Search button"),
+    ("window-title", "Title of the window"),
+    ("media", "What is playing"),
+    ("system-monitor", "Processor and memory"),
     ("show-desktop", "Show the desktop"),
     ("screen-share", "Sign of a shared screen"),
     ("recording", "Sign of a recording"),

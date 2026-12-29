@@ -79,7 +79,7 @@ const ABOUT: &str = "Small extra programs that work on top of whatever you are u
 fn main_subtitle(on: bool, installed: bool) -> &'static str {
     match (on, installed) {
         (true, _) => "On. Each extension below has its own switch",
-        (false, true) => "Off. No extension runs, and nothing can ask for one",
+        (false, true) => "Off. None of it runs",
         (false, false) => "Off. The first time is a small download that asks for the administrator password",
     }
 }
@@ -106,6 +106,8 @@ fn ask(row: &adw::ExpanderRow, e: &Extension, permissions: &[Permission], answer
     let d = adw::AlertDialog::new(Some(&format!("What may {} do?", e.name)), Some(&format!("It asks for this:\n\n{}", words.join("\n\n"))));
     d.add_responses(&[("cancel", "Cancel"), ("without", "Turn on without"), ("allow", "Allow")]);
     d.set_response_appearance("allow", adw::ResponseAppearance::Suggested);
+    // buttons side by side: what it asks for is long, and has to be read without scrolling
+    d.set_prefer_wide_layout(true);
     d.set_close_response("cancel");
     d.connect_response(None, move |_, answer| {
         answered(match answer {

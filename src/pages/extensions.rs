@@ -373,4 +373,100 @@ mod tests {
         e.allowed = e.asks.clone();
         assert_eq!(state(&e), "Running");
     }
+
+    /// Every widget below `root` of one kind.
+    fn all<T: IsA<gtk4::Widget>>(root: &impl IsA<gtk4::Widget>) -> Vec<T> {
+        let (mut found, mut next) = (Vec::new(), root.as_ref().first_child());
+        while let Some(w) = next {
+            found.extend(w.clone().downcast::<T>().ok());
+            found.extend(all::<T>(&w));
+            next = w.next_sibling();
+        }
+        found
+    }
+
+    fn run_for(ms: u64) {
+        let done = Rc::new(Cell::new(false));
+        let d = done.clone();
+        glib::timeout_add_local_once(Duration::from_millis(ms), move || d.set(true));
+        while !done.get() {
+            glib::MainContext::default().iteration(true);
+        }
+    }
+
+    fn picture(name: &str) {
+        run_for(900);
+        let Some(folder) = std::env::var_os("PICTURES") else { return };
+        let file = std::path::Path::new(&folder).join(format!("{name}.png"));
+        let _ = std::process::Command::new("import").args(["-window", "root"]).arg(file).status();
+    }
+
+    fn choices() -> serde_json::Value {
+        let file = std::path::Path::new(&std::env::var_os("XDG_CONFIG_HOME").unwrap()).join("zohara/extensions.json");
+        serde_json::from_str(&std::fs::read_to_string(file).unwrap_or_default()).unwrap_or_default()
+    }
+
+    /// The real pages, pressed the way a person does. tests/extensions-test.sh prepares the computer for it.
+    #[test]
+    #[ignore = "needs a screen and tests/extensions-test.sh"]
+    fn live_extensions() {
+        adw::init().unwrap();
+        let behind = adw::Window::builder().default_width(640).default_height(560).build();
+        let row = |title: &str, root: &adw::Window| {
+            let rows = all::<adw::PreferencesRow>(root);
+            rows.into_iter().find(|r| r.title() == title).unwrap_or_else(|| panic!("no row {title}"))
+        };
+        let anchor = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        behind.set_content(Some(&anchor));
+        open(anchor.upcast_ref());
+        run_for(500);
+        let win = gtk4::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<adw::Window>().ok()).find(|w| w.title().as_deref() == Some("Extensions")).unwrap();
+        picture("1-off");
+        assert!(!row("Zohara Extensions", &win).downcast::<adw::SwitchRow>().unwrap().is_active(), "off by default");
+
+        row("Zohara Extensions", &win).downcast::<adw::SwitchRow>().unwrap().set_active(true);
+        run_for(2500);
+        assert_eq!(choices()["enabled"], true);
+        let autostart = std::path::Path::new(&std::env::var_os("XDG_CONFIG_HOME").unwrap()).join("autostart/zohara-extensions.desktop");
+        assert!(autostart.exists());
+        picture("2-on");
+
+        // the first time it asks what the extension may do
+        let touch = || row("Touch controls", &win).downcast::<adw::ExpanderRow>().unwrap();
+        all::<gtk4::Switch>(&touch())[0].set_active(true);
+        run_for(700);
+        let dialog = win.visible_dialog().and_downcast::<adw::AlertDialog>().expect("a question");
+        picture("3-question");
+        assert_eq!(choices()["extensions"], serde_json::Value::Null, "nothing before the answer");
+        dialog.emit_by_name_with_details::<()>("response", glib::Quark::from_str("allow"), &[&"allow"]);
+        dialog.force_close();
+        run_for(2500);
+        assert_eq!(choices()["extensions"]["os.zohara.touch-controls"], serde_json::json!({"on": true, "allow": ["keys", "overlay"]}));
+        touch().set_expanded(true);
+        picture("4-allowed");
+
+        // the other place shows the same, by permission
+        let page = adw::PreferencesPage::new();
+        page.add(&permissions_group());
+        let privacy = adw::Window::builder().default_width(640).default_height(560).title("Privacy").content(&page).build();
+        privacy.present();
+        run_for(1500);
+        let keys = row("Press keys", &privacy).downcast::<adw::ExpanderRow>().unwrap();
+        keys.set_expanded(true);
+        picture("5-permissions");
+        let one = all::<adw::SwitchRow>(&keys).into_iter().find(|r| r.title() == "Touch controls").unwrap();
+        assert!(one.is_active());
+        one.set_active(false);
+        run_for(1500);
+        assert_eq!(choices()["extensions"]["os.zohara.touch-controls"]["allow"], serde_json::json!(["overlay"]));
+        privacy.close();
+
+        row("Zohara Extensions", &win).downcast::<adw::SwitchRow>().unwrap().set_active(false);
+        run_for(2500);
+        assert_eq!(choices()["enabled"], false);
+        assert!(!autostart.exists(), "nothing starts at the next sign-in");
+        assert_eq!(choices()["extensions"]["os.zohara.touch-controls"]["on"], true, "what was chosen is kept for the next time");
+        assert!(!row("Zohara Extensions", &win).downcast::<adw::SwitchRow>().unwrap().is_active());
+        picture("6-off-again");
+    }
 }

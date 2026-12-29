@@ -16,6 +16,7 @@ pub mod diag;
 pub mod dictation;
 pub mod effects;
 pub mod equalizer;
+pub mod extensions;
 pub mod gpu;
 pub mod game_launch;
 pub mod game_tools;

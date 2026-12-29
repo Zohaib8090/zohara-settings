@@ -835,6 +835,7 @@ pub fn build() -> gtk4::Widget {
     root.append(&firewall_rules_group());
     root.append(&devices_group());
     root.append(&super::app_overview::group());
+    root.append(&super::extensions::permissions_group());
     root.append(&indicators_group());
     root.append(&activity_group());
     // the file index is for Plasma's launcher and file manager

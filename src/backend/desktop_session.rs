@@ -84,7 +84,7 @@ fn outcome(code: Option<i32>, stderr: &str) -> Result<(), String> {
     }
 }
 
-fn as_administrator(args: &[&str]) -> Result<(), String> {
+pub(crate) fn as_administrator(args: &[&str]) -> Result<(), String> {
     use std::process::{Command, Stdio};
     let out = Command::new("pkexec")
         .args(args)

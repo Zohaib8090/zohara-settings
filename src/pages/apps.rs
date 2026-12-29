@@ -1461,6 +1461,12 @@ pub fn build() -> gtk4::Widget {
         startup.connect_activated(move |_| open_startup(root.upcast_ref()));
     }
     more.add(&startup);
+    let extensions = nav_row("Extensions", "Small extra programs from the Store that work on top of your apps. Off unless you turn them on", "application-x-addon-symbolic");
+    {
+        let root = root.clone();
+        extensions.connect_activated(move |_| super::extensions::open(root.upcast_ref()));
+    }
+    more.add(&extensions);
     let android = nav_row("Android apps", "Make Android apps run on more apps: look like a normal phone, support apps made for ARM phones", "phone-symbolic");
     {
         let root = root.clone();

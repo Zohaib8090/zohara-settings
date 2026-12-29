@@ -888,7 +888,9 @@ mod tests {
             let top = |q: &str| search::find(all, q, 8).into_iter().map(|e| (e.title, e.page)).collect::<Vec<_>>();
             assert!(top("sticky").contains(&("Sticky keys", "Accessibility")), "{d:?}");
             assert!(top("turn the screen off").iter().any(|(_, p)| *p == "Power & battery"), "{d:?}");
-            assert!(top("desktop cube").is_empty(), "{d:?}: only Plasma has it");
+            // Plasma's cube is its own effect; Zohara's desktop has one as a choice of how desktops change
+            assert_eq!(top("desktop cube").iter().any(|(t, _)| *t == "Changing desktops"), d == Desktop::Zohara, "{d:?}: {:?}", top("desktop cube"));
+            assert!(!top("desktop cube").iter().any(|(t, _)| *t == "Desktop cube"), "{d:?}: only Plasma has that row");
             assert_eq!(top("wifi")[0].0, "Wi-Fi", "what is the same everywhere stays");
             for e in all {
                 assert!(PAGES.iter().any(|p| p.label == e.page), "{}", e.page);

@@ -117,7 +117,7 @@ pub static ENTRIES: &[Entry] = &[
     e!("Personalization", "Personalization", "theme colours background wallpaper accent dark light mode lock screen fonts taskbar start"),
     e!("Apps", "Apps", "installed apps startup web apps uninstall programs"),
     e!("Apps from archives", "Apps", "tar.gz tarball archive install portable app extract unpack tgz xz zst"),
-    e!("Extensions", "Apps", "zohara extensions add-ons addons plugins touch controls overlay key mapping turn off api"),
+    e!("Extensions", "Apps", "zohara extensions add-ons addons plugins touch controls overlay key mapping on-screen keyboard theme look turn off api"),
     e!("X11 support", "Display", "x11 xorg xwayland cinnamon xfce desktop session plasma 6.8 remote"),
     e!("Mac and iPhone apps", "Apps", "mac macos iphone ios ipa dmg app darling apple check run"),
     e!("Accounts", "Accounts", "user users account password login sign-in"),

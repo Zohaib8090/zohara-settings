@@ -72,7 +72,29 @@ pub struct Extension {
     pub running: bool,
     /// Why it is not running although it is on.
     pub problem: Option<String>,
+    /// It is a look for the on-screen keyboard of Zohara's own desktop, and not a program.
+    pub theme: Option<Theme>,
 }
+
+/// What the list shows of a keyboard theme, for a dark desktop and for a light one. The keyboard itself reads and checks the whole file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Theme {
+    pub dark: Option<Sample>,
+    pub light: Option<Sample>,
+}
+
+/// A few keys in the theme's colours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sample {
+    pub board: Rgb,
+    pub key: Rgb,
+    pub letter: Rgb,
+    pub special: Rgb,
+    pub enter: Rgb,
+    pub corner: u8,
+}
+
+pub type Rgb = [u8; 3];
 
 /// Everything the pages show.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +102,23 @@ pub struct Now {
     pub enabled: bool,
     pub permissions: Vec<Permission>,
     pub extensions: Vec<Extension>,
+}
+
+impl Now {
+    /// The keyboard themes, by name.
+    pub fn themes(&self) -> impl Iterator<Item = &Extension> {
+        self.extensions.iter().filter(|e| e.theme.is_some())
+    }
+
+    /// The extensions that are programs.
+    pub fn programs(&self) -> impl Iterator<Item = &Extension> {
+        self.extensions.iter().filter(|e| e.theme.is_none())
+    }
+
+    /// The theme in use. If a file has more than one on, the keyboard takes the first by id.
+    pub fn theme(&self) -> Option<&Extension> {
+        self.themes().filter(|e| e.on).min_by(|a, b| a.id.cmp(&b.id))
+    }
 }
 
 #[derive(Deserialize)]
@@ -93,6 +132,28 @@ struct Manifest {
     needs: BTreeMap<String, u32>,
     #[serde(default)]
     can_use: BTreeMap<String, u32>,
+    keyboard_theme: Option<String>,
+}
+
+fn rgb(v: &Value) -> Option<Rgb> {
+    let digits = v.as_str()?.strip_prefix('#').filter(|d| d.len() == 6 && d.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let [_, r, g, b] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
+    Some([r, g, b])
+}
+
+fn theme(file: &Path) -> Theme {
+    let all = read_json(file).unwrap_or_default();
+    let corners = &all["keys"]["corners"];
+    // one number for all corners, or four
+    let corner = corners.as_u64().or_else(|| corners[0].as_u64()).unwrap_or(8).min(29) as u8;
+    let sample = |mode: &str| {
+        let c = &all[mode];
+        // one colour for all rows, or one for each
+        let key = rgb(&c["key"]).or_else(|| rgb(&c["key"][0]))?;
+        let special = rgb(&c["special"])?;
+        Some(Sample { board: rgb(&c["board"])?, key, letter: rgb(&c["letter"])?, special, enter: rgb(&c["enter"]).unwrap_or(special), corner })
+    };
+    Theme { dark: sample("dark"), light: sample("light") }
 }
 
 fn read_json(file: &Path) -> Option<Value> {
@@ -156,6 +217,8 @@ fn now_at(p: &Places) -> Now {
             }
             let (choice, state) = (&choices["extensions"][&m.id], &status["extensions"][&m.id]);
             Some(Extension {
+                // a name of a file in its folder; anything else has no sample to show
+                theme: m.keyboard_theme.map(|file| if file.contains('/') { Theme::default() } else { theme(&folder.join(file)) }),
                 on: choice["on"] == json!(true),
                 asks: m.needs.into_keys().chain(m.can_use.into_keys()).collect(),
                 allowed: allowed(choice),
@@ -181,6 +244,20 @@ pub fn set_on(id: &str, on: bool) -> Result<(), String> {
     change(&Places::usual().choices, |all| {
         of(all, id).insert("on".into(), json!(on));
     })
+}
+
+fn set_theme_at(p: &Places, id: Option<&str>) -> Result<(), String> {
+    let themes: Vec<String> = now_at(p).themes().map(|e| e.id.clone()).collect();
+    change(&p.choices, |all| {
+        for theme in themes {
+            of(all, &theme).insert("on".into(), json!(Some(theme.as_str()) == id));
+        }
+    })
+}
+
+/// Gives the on-screen keyboard this theme and no other, or its normal look.
+pub fn set_theme(id: Option<&str>) -> Result<(), String> {
+    set_theme_at(&Places::usual(), id)
 }
 
 fn set_allowed_at(file: &Path, id: &str, permissions: &[String], allow: bool) -> Result<(), String> {
@@ -358,6 +435,36 @@ mod tests {
             read_json(&p.choices).unwrap(),
             json!({"format": 1, "enabled": false, "later": {"a": 1}, "extensions": {TOUCH: {"on": true, "allow": ["sound"], "later": 2}}})
         );
+    }
+
+    #[test]
+    fn one_keyboard_theme_at_a_time() {
+        let p = places("themes");
+        let install = |name: &str, colours: &str| {
+            let folder = p.installed.join(format!("os.zohara.keyboard-{name}"));
+            std::fs::create_dir_all(&folder).unwrap();
+            let about = json!({"format": 1, "id": format!("os.zohara.keyboard-{name}"), "name": name, "summary": "A look", "publisher": "Zohara", "version": "1.0", "keyboard-theme": "theme.json"});
+            std::fs::write(folder.join("extension.json"), about.to_string()).unwrap();
+            std::fs::write(folder.join("theme.json"), format!(r#"{{"format":1,"keys":{{"corners":[20,6,20,6]}},"dark":{colours}}}"#)).unwrap();
+        };
+        install("a", r##"{"board":"#010203","key":["#040506","#000000","#000000"],"letter":"#ffffff","special":"#070809"}"##);
+        install("b", "7");
+        let now = now_at(&p);
+        assert_eq!((now.themes().count(), now.programs().count(), now.theme()), (2, 1, None));
+        let sample = Sample { board: [1, 2, 3], key: [4, 5, 6], letter: [255; 3], special: [7, 8, 9], enter: [7, 8, 9], corner: 20 };
+        assert_eq!(now.extensions[0].theme, Some(Theme { dark: Some(sample), light: None }));
+        assert_eq!(now.extensions[1].theme, Some(Theme::default()), "a damaged one is still in the list");
+
+        set(&p, true);
+        let chosen = |p: &Places| now_at(p).theme().map(|e| e.name.clone());
+        for name in ["a", "b", "a"] {
+            set_theme_at(&p, Some(&format!("os.zohara.keyboard-{name}"))).unwrap();
+            assert_eq!(chosen(&p).as_deref(), Some(name));
+            assert_eq!(now_at(&p).themes().filter(|e| e.on).count(), 1);
+        }
+        set_theme_at(&p, None).unwrap();
+        assert_eq!(chosen(&p), None);
+        assert!(now_at(&p).programs().all(|e| e.on), "the others are left as they are");
     }
 
     #[test]

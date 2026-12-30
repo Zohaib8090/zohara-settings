@@ -461,6 +461,7 @@ fn personalization() -> Vec<Section> {
                 sizes("Round corners", "", "As the look", &ROUND, shell("ui.menu", "radius", "")),
                 switch("Recommended", "", shell("launcher", "recommended", true)),
                 switch("Programs used often come first", "Off: nothing is counted", shell("launcher", "rank_by_use", true)),
+                switch("Emoji in search", "Typing a name such as rocket offers the emoji; press it to copy", shell("launcher", "emoji", true)),
             ],
         ),
         section(

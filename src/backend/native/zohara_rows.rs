@@ -478,7 +478,7 @@ fn personalization() -> Vec<Section> {
                 ),
                 row(
                     "Quicklinks",
-                    "word=address, with commas between them. {q} is what you type after the word, as in yt=https://www.youtube.com/results?search_query={q}",
+                    "word=address, commas between; {q} = the words after it",
                     Kind::Names,
                     shell("launcher", "links", Value::List(Vec::new())),
                 ),

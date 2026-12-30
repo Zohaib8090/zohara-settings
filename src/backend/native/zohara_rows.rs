@@ -470,6 +470,18 @@ fn personalization() -> Vec<Section> {
                 switch("Recommended", "", shell("launcher", "recommended", true)),
                 switch("Programs used often come first", "Off: nothing is counted", shell("launcher", "rank_by_use", true)),
                 switch("Emoji in search", "Typing a name such as rocket offers the emoji; press it to copy", shell("launcher", "emoji", true)),
+                choice(
+                    "Search the web",
+                    "Offered when nothing on this computer matches; nothing is sent until you press it",
+                    &[("DuckDuckGo", "duckduckgo"), ("Google", "google"), ("Bing", "bing"), ("Brave", "brave"), ("Startpage", "startpage"), ("Off", "off")],
+                    shell("launcher", "web_search", "duckduckgo"),
+                ),
+                row(
+                    "Quicklinks",
+                    "word=address, with commas between them. {q} is what you type after the word, as in yt=https://www.youtube.com/results?search_query={q}",
+                    Kind::Names,
+                    shell("launcher", "links", Value::List(Vec::new())),
+                ),
             ],
         ),
         section(

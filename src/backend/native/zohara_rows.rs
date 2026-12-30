@@ -432,6 +432,14 @@ fn personalization() -> Vec<Section> {
                 choice("Second line of the clock", "", &CLOCK_LINES, shell("clock", "second_line", "")),
                 switch("Count of notifications", "On the bell", part("notifications", "show_count", true)),
                 sizes("Tray icons before the arrow", "", "Automatic", &[0, 1, 2, 3, 4, 5, 6, 8, 10, 12], part("tray", "max_visible", "")),
+                row(
+                    "Tray icons never shown",
+                    "The name in the icon's tip, with commas between them",
+                    Kind::Names,
+                    part("tray", "hidden", Value::List(Vec::new())),
+                ),
+                sizes("Space between tray icons", "", "Automatic", &[0, 2, 4, 6, 8, 12, 16, 24], part("tray", "spacing", "")),
+                switch("Open the tray arrow on hover", "While the pointer rests on it", part("tray", "hover", false)),
             ],
         ),
         section(

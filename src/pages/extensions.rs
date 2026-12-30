@@ -1,7 +1,7 @@
 //! Apps > Extensions: the main switch and the installed extensions. Privacy & security > Extension permissions: every permission there is, and
 //! which extensions have it. Both show the same file (`backend::extensions`) and follow each other.
 
-use crate::backend::extensions::{self as ext, Extension, Now, Permission};
+use crate::backend::extensions::{self as ext, Extension, Now, Permission, Sample};
 use crate::backend::worker::in_background;
 use adw::prelude::*;
 use libadwaita as adw;
@@ -196,6 +196,93 @@ fn extension_row(e: &Extension, permissions: &[Permission], look: &Rc<dyn Fn()>)
     row
 }
 
+/// Three keys and Enter in a theme's colours.
+fn sample(s: Sample) -> gtk4::DrawingArea {
+    let area = gtk4::DrawingArea::builder().content_width(84).content_height(36).valign(gtk4::Align::Center).build();
+    area.set_draw_func(move |_, cr, w, h| {
+        let colour = |[r, g, b]: ext::Rgb| cr.set_source_rgb(f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0);
+        let rounded = |x: f64, y: f64, w: f64, h: f64, r: f64| {
+            use std::f64::consts::FRAC_PI_2;
+            cr.new_sub_path();
+            for (i, (cx, cy)) in [(x + w - r, y + r), (x + w - r, y + h - r), (x + r, y + h - r), (x + r, y + r)].into_iter().enumerate() {
+                let from = (i as f64 - 1.0) * FRAC_PI_2;
+                cr.arc(cx, cy, r, from, from + FRAC_PI_2);
+            }
+            cr.close_path();
+        };
+        let (w, h) = (f64::from(w), f64::from(h));
+        colour(s.board);
+        rounded(0.0, 0.0, w, h, 6.0);
+        let _ = cr.fill();
+        // a real key is 52 high; these are 20
+        let corner = (f64::from(s.corner) * 20.0 / 52.0).min(8.0);
+        for (i, (wide, back)) in [(16.0, s.special), (16.0, s.key), (16.0, s.key), (16.0, s.enter)].into_iter().enumerate() {
+            let x = 4.0 + i as f64 * 20.0;
+            colour(back);
+            rounded(x, 8.0, wide, 20.0, corner);
+            let _ = cr.fill();
+            if back == s.key && (i == 1 || i == 2) {
+                colour(s.letter);
+                cr.rectangle(x + 5.0, 17.0, 6.0, 2.0);
+                let _ = cr.fill();
+            }
+        }
+    });
+    area
+}
+
+/// One of the looks to choose from. `chosen` is told when this one is.
+fn theme_row(title: &str, subtitle: &str, on: bool, group: Option<&gtk4::CheckButton>, chosen: impl Fn(&gtk4::CheckButton) + 'static) -> (adw::ActionRow, gtk4::CheckButton) {
+    let row = adw::ActionRow::new();
+    row.set_title(&plain(title));
+    row.set_subtitle(&plain(subtitle));
+    let check = gtk4::CheckButton::new();
+    check.set_valign(gtk4::Align::Center);
+    check.set_group(group);
+    check.set_active(on);
+    // after it was set: only a person's choice counts
+    check.connect_toggled(move |c| {
+        if c.is_active() {
+            chosen(c);
+        }
+    });
+    row.add_prefix(&check);
+    row.set_activatable_widget(Some(&check));
+    (row, check)
+}
+
+fn theme_rows(now: &Now, look: &Rc<dyn Fn()>) -> Vec<adw::ActionRow> {
+    let in_use = now.theme().map(|e| e.id.as_str());
+    let choose = |id: Option<String>| {
+        let look = look.clone();
+        move |from: &gtk4::CheckButton| {
+            let (id, look, from) = (id.clone(), look.clone(), from.clone());
+            in_background(
+                move || ext::set_theme(id.as_deref()),
+                move |result| match result {
+                    Ok(()) => look(),
+                    Err(e) => message(&from, "Not changed", &e),
+                },
+            );
+        }
+    };
+    let (normal, group) = theme_row("Normal", "The look it comes with", in_use.is_none(), None, choose(None));
+    let mut rows = vec![normal];
+    let dark = adw::StyleManager::default().is_dark();
+    for e in now.themes() {
+        let about = match &e.problem {
+            Some(why) => format!("It cannot be used. {why}"),
+            None => e.summary.clone(),
+        };
+        let (row, _) = theme_row(&e.name, &about, in_use == Some(e.id.as_str()), Some(&group), choose(Some(e.id.clone())));
+        if let Some(s) = e.theme.and_then(|t| if dark { t.dark } else { t.light }) {
+            row.add_suffix(&sample(s));
+        }
+        rows.push(row);
+    }
+    rows
+}
+
 fn store_row(title: &str, subtitle: &str) -> adw::ActionRow {
     let row = adw::ActionRow::new();
     row.set_title(title);
@@ -221,12 +308,17 @@ pub fn open(parent: &gtk4::Widget) {
     let list = adw::PreferencesGroup::new();
     list.set_title("Your extensions");
     page.add(&list);
+    let keyboard = adw::PreferencesGroup::new();
+    keyboard.set_title("Keyboard theme");
+    keyboard.set_description(Some("How the on-screen keyboard of Zohara's own desktop looks. Other desktops have a keyboard of their own"));
+    page.add(&keyboard);
 
     let main_row: Rc<RefCell<Option<adw::SwitchRow>>> = Rc::default();
     let rows: Rc<RefCell<Vec<gtk4::Widget>>> = Rc::default();
+    let themes: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::default();
     let look: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
     let show = {
-        let (top, list, look) = (top.clone(), list.clone(), look.clone());
+        let (top, list, keyboard, look) = (top.clone(), list.clone(), keyboard.clone(), look.clone());
         move |now: &Now| {
             let main = adw::SwitchRow::new();
             main.set_title("Zohara Extensions");
@@ -264,7 +356,7 @@ pub fn open(parent: &gtk4::Widget) {
                     }
                 })
             };
-            for e in &now.extensions {
+            for e in now.programs() {
                 let row = extension_row(e, &now.permissions, &look);
                 row.set_expanded(open.contains(&row.title()));
                 list.add(&row);
@@ -277,6 +369,15 @@ pub fn open(parent: &gtk4::Widget) {
             };
             list.add(&more);
             rows.borrow_mut().push(more.upcast());
+
+            for old in themes.borrow_mut().drain(..) {
+                keyboard.remove(&old);
+            }
+            keyboard.set_visible(now.enabled && now.themes().next().is_some());
+            for row in theme_rows(now, &look) {
+                keyboard.add(&row);
+                themes.borrow_mut().push(row);
+            }
         }
     };
     *look.borrow_mut() = Some(follow(&page, show));
@@ -374,6 +475,7 @@ mod tests {
             allowed: Default::default(),
             running: false,
             problem: Some("It ended by itself".into()),
+            theme: None,
         };
         assert_eq!(state(&e), "Does a thing", "one that is off has no problem");
         e.on = true;
@@ -467,6 +569,25 @@ mod tests {
         assert_eq!(choices()["extensions"]["os.zohara.touch-controls"], serde_json::json!({"on": true, "allow": ["keys", "overlay"]}));
         touch().set_expanded(true);
         picture("4-allowed");
+
+        // one look for the keyboard at a time, and the normal one again
+        let check = |title: &str| all::<gtk4::CheckButton>(&row(title, &win)).remove(0);
+        assert!(check("Normal").is_active());
+        check("Blueprint").activate();
+        run_for(1500);
+        assert_eq!(choices()["extensions"]["os.zohara.keyboard-blueprint"]["on"], true);
+        check("Desk keys").activate();
+        run_for(1500);
+        assert_eq!(choices()["extensions"]["os.zohara.keyboard-blueprint"]["on"], false);
+        assert_eq!(choices()["extensions"]["os.zohara.keyboard-desk-keys"]["on"], true);
+        assert!(check("Desk keys").is_active() && !check("Blueprint").is_active() && !check("Normal").is_active());
+        touch().set_expanded(false);
+        win.set_default_size(640, 900);
+        row("Desk keys", &win).grab_focus();
+        picture("4b-keyboard-themes");
+        check("Normal").activate();
+        run_for(1500);
+        assert_eq!(choices()["extensions"]["os.zohara.keyboard-desk-keys"]["on"], false);
 
         // the other place shows the same, by permission
         let page = adw::PreferencesPage::new();

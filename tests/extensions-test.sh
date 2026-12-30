@@ -23,6 +23,15 @@ cat > "$to/extension.json" <<'JSON'
 { "format": 1, "id": "os.zohara.touch-controls", "name": "Touch controls", "summary": "Buttons and a stick on the touch screen that press the keys you choose",
   "publisher": "Zohara", "version": "0.1.0", "run": "touch-controls", "needs": { "overlay": 1, "keys": 1 } }
 JSON
+keyboard_theme() { # NAME TITLE BOARD KEY LETTER ENTER CORNERS
+    local folder=/usr/share/zohara/extensions/os.zohara.keyboard-$1 colours
+    mkdir -p "$folder"
+    echo '{ "format": 1, "id": "os.zohara.keyboard-'"$1"'", "name": "'"$2"'", "summary": "A look for the keyboard", "publisher": "Zohara", "version": "1.0", "keyboard-theme": "theme.json" }' > "$folder/extension.json"
+    colours='{ "board": "'"$3"'", "key": "'"$4"'", "letter": "'"$5"'", "special": "'"$4"'", "enter": "'"$6"'" }'
+    echo '{ "format": 1, "keys": { "corners": '"$7"' }, "dark": '"$colours"', "light": '"$colours"' }' > "$folder/theme.json"
+}
+keyboard_theme blueprint Blueprint '#17406b' '#1b4877' '#eef5fb' '#f2c14e' 2
+keyboard_theme desk-keys 'Desk keys' '#25231f' '#4a463e' '#f3eee2' '#b4531f' '[5,5,5,5]'
 cat > /usr/share/zohara/extensions-api.json <<'JSON'
 { "format": 1, "apis": {
   "overlay": { "permission": { "title": "Show controls on the screen", "explain": "Draws buttons over your programs and hears touches on them. It cannot see anything else on the screen" }, "versions": {} },

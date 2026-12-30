@@ -4,6 +4,8 @@ The extensions themselves, the program that runs them and the API are in the rep
 
 - **Apps > Extensions**: the main switch, off by default, then each installed extension with its own switch and permissions.
   Turning one on that asks for permissions says first what it wants.
+  An extension can have **options** (`"options"` in its `extension.json`): lists, sliders and switches, shown in its row. The answers go in `"options"`
+  in the same file as the switches, and the extension hears of a change at once.
 - **Keyboard theme**, on the same page: looks for the on-screen keyboard of Zohara's own desktop, one at a time, and the normal one. A theme is an
   extension without a program, so there is nothing to allow. The choice is its `"on"` in the same file; choosing one turns the others off. The list is there
   once a theme is installed.

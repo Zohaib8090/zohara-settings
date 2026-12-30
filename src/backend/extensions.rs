@@ -74,6 +74,48 @@ pub struct Extension {
     pub problem: Option<String>,
     /// It is a look for the on-screen keyboard of Zohara's own desktop, and not a program.
     pub theme: Option<Theme>,
+    /// What can be set for it, each with what it is now.
+    pub options: Vec<(Setting, Value)>,
+}
+
+/// One of the `options` in an `extension.json`: with `choices` one of a list, with `from` and `to` a number, and with neither a switch. The
+/// program that runs the extensions checks them strictly; one that makes no sense here is left out.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Setting {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub explain: String,
+    pub usual: Value,
+    #[serde(default)]
+    pub choices: Vec<OneOf>,
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    #[serde(default)]
+    pub unit: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct OneOf {
+    pub id: String,
+    pub title: String,
+}
+
+impl Setting {
+    /// The ends, for a number.
+    pub fn range(&self) -> Option<(i64, i64)> {
+        self.from.zip(self.to).filter(|(from, to)| from < to)
+    }
+
+    fn takes(&self, value: &Value) -> bool {
+        if !self.choices.is_empty() {
+            return self.choices.iter().any(|c| *value == *c.id);
+        }
+        match self.range() {
+            Some((from, to)) => value.as_i64().is_some_and(|v| (from..=to).contains(&v)),
+            None => value.is_boolean(),
+        }
+    }
 }
 
 /// What the list shows of a keyboard theme, for a dark desktop and for a light one. The keyboard itself reads and checks the whole file.
@@ -133,6 +175,8 @@ struct Manifest {
     #[serde(default)]
     can_use: BTreeMap<String, u32>,
     keyboard_theme: Option<String>,
+    #[serde(default)]
+    options: Vec<Setting>,
 }
 
 fn rgb(v: &Value) -> Option<Rgb> {
@@ -183,14 +227,15 @@ fn write(file: &Path, text: &str) -> Result<(), String> {
     std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&new, text)).and_then(|()| std::fs::rename(&new, file)).map_err(|e| format!("{}: {e}", file.display()))
 }
 
-fn of<'a>(all: &'a mut Map<String, Value>, id: &str) -> &'a mut Map<String, Value> {
-    fn object<'a>(at: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<String, Value> {
-        let value = at.entry(key).or_insert_with(|| json!({}));
-        if !value.is_object() {
-            *value = json!({});
-        }
-        value.as_object_mut().expect("made one above")
+fn object<'a>(at: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<String, Value> {
+    let value = at.entry(key).or_insert_with(|| json!({}));
+    if !value.is_object() {
+        *value = json!({});
     }
+    value.as_object_mut().expect("made one above")
+}
+
+fn of<'a>(all: &'a mut Map<String, Value>, id: &str) -> &'a mut Map<String, Value> {
     object(object(all, "extensions"), id)
 }
 
@@ -216,7 +261,12 @@ fn now_at(p: &Places) -> Now {
                 return None;
             }
             let (choice, state) = (&choices["extensions"][&m.id], &status["extensions"][&m.id]);
+            let options = m.options.into_iter().filter(|o| o.takes(&o.usual)).map(|o| {
+                let now = Some(&choice["options"][&o.id]).filter(|v| o.takes(v)).unwrap_or(&o.usual).clone();
+                (o, now)
+            });
             Some(Extension {
+                options: options.collect(),
                 // a name of a file in its folder; anything else has no sample to show
                 theme: m.keyboard_theme.map(|file| if file.contains('/') { Theme::default() } else { theme(&folder.join(file)) }),
                 on: choice["on"] == json!(true),
@@ -244,6 +294,17 @@ pub fn set_on(id: &str, on: bool) -> Result<(), String> {
     change(&Places::usual().choices, |all| {
         of(all, id).insert("on".into(), json!(on));
     })
+}
+
+fn set_option_at(file: &Path, id: &str, option: &str, value: Value) -> Result<(), String> {
+    change(file, |all| {
+        object(of(all, id), "options").insert(option.into(), value);
+    })
+}
+
+/// Sets one of an extension's options. It hears of it at once.
+pub fn set_option(id: &str, option: &str, value: Value) -> Result<(), String> {
+    set_option_at(&Places::usual().choices, id, option, value)
 }
 
 fn set_theme_at(p: &Places, id: Option<&str>) -> Result<(), String> {
@@ -465,6 +526,31 @@ mod tests {
         set_theme_at(&p, None).unwrap();
         assert_eq!(chosen(&p), None);
         assert!(now_at(&p).programs().all(|e| e.on), "the others are left as they are");
+    }
+
+    #[test]
+    fn options_have_their_usual_value_until_they_are_set() {
+        let p = places("options");
+        let folder = p.installed.join("os.zohara.key-sounds");
+        std::fs::create_dir_all(&folder).unwrap();
+        let options = json!([
+            {"id": "sound", "title": "Sound", "usual": "clicky", "choices": [{"id": "clicky", "title": "Clicky"}, {"id": "wood", "title": "Wood"}]},
+            {"id": "volume", "title": "Volume", "usual": 60, "from": 0, "to": 100, "unit": "%"},
+            {"id": "up", "title": "Up", "usual": true},
+            {"id": "wrong", "title": "Left out", "usual": 7}
+        ]);
+        let about = json!({"format": 1, "id": "os.zohara.key-sounds", "name": "Key sounds", "summary": "A", "publisher": "Zohara", "version": "1", "run": "a", "options": options});
+        std::fs::write(folder.join("extension.json"), about.to_string()).unwrap();
+        let now = |p: &Places| now_at(p).extensions[0].options.iter().map(|(_, v)| v.clone()).collect::<Vec<_>>();
+        assert_eq!(now(&p), [json!("clicky"), json!(60), json!(true)]);
+        let set = |option: &str, value: Value| set_option_at(&p.choices, "os.zohara.key-sounds", option, value).unwrap();
+        set("sound", json!("wood"));
+        set("volume", json!(35));
+        assert_eq!(now(&p), [json!("wood"), json!(35), json!(true)]);
+        assert_eq!(read_json(&p.choices).unwrap()["extensions"], json!({"os.zohara.key-sounds": {"options": {"sound": "wood", "volume": 35}}}));
+        set("sound", json!("gone in a later version"));
+        set("volume", json!(101));
+        assert_eq!(now(&p), [json!("clicky"), json!(60), json!(true)]);
     }
 
     #[test]

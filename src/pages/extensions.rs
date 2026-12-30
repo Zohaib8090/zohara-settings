@@ -1,7 +1,7 @@
 //! Apps > Extensions: the main switch and the installed extensions. Privacy & security > Extension permissions: every permission there is, and
 //! which extensions have it. Both show the same file (`backend::extensions`) and follow each other.
 
-use crate::backend::extensions::{self as ext, Extension, Now, Permission, Sample};
+use crate::backend::extensions::{self as ext, Extension, Now, Permission, Sample, Setting};
 use crate::backend::worker::in_background;
 use adw::prelude::*;
 use libadwaita as adw;
@@ -29,6 +29,12 @@ pub fn only_if_offered(w: &impl IsA<gtk4::Widget>) {
 /// Calls `show` with what is true now, and again whenever something changed, for as long as `on` is on the screen.
 fn follow(on: &impl IsA<gtk4::Widget>, show: impl Fn(&Now) + 'static) -> Rc<dyn Fn()> {
     let last: Rc<RefCell<Option<Now>>> = Rc::default();
+    // a row shows its own option: made anew while somebody pulls its slider, it would slip out of their hand
+    let rows_of = |now: &Now| {
+        let mut now = now.clone();
+        now.extensions.iter_mut().flat_map(|e| &mut e.options).for_each(|(_, value)| *value = Default::default());
+        now
+    };
     let (show, busy) = (Rc::new(show), Rc::new(Cell::new(false)));
     let look: Rc<dyn Fn()> = Rc::new(move || {
         if busy.replace(true) {
@@ -37,9 +43,10 @@ fn follow(on: &impl IsA<gtk4::Widget>, show: impl Fn(&Now) + 'static) -> Rc<dyn 
         let (last, show, busy) = (last.clone(), show.clone(), busy.clone());
         in_background(ext::now, move |now| {
             busy.set(false);
-            if last.borrow().as_ref() != Some(&now) {
+            let rows = rows_of(&now);
+            if last.borrow().as_ref() != Some(&rows) {
                 show(&now);
-                *last.borrow_mut() = Some(now);
+                *last.borrow_mut() = Some(rows);
             }
         });
     });
@@ -126,6 +133,71 @@ fn ask(row: &adw::ExpanderRow, e: &Extension, permissions: &[Permission], answer
     d.present(Some(row));
 }
 
+/// Writes an option, and says so when that does not work.
+fn set_option(from: &impl IsA<gtk4::Widget>, id: &str, option: &str, value: serde_json::Value) {
+    let (id, option, from) = (id.to_owned(), option.to_owned(), from.clone().upcast::<gtk4::Widget>());
+    in_background(
+        move || ext::set_option(&id, &option, value),
+        move |result| {
+            if let Err(e) = result {
+                message(&from, "Not changed", &e);
+            }
+        },
+    );
+}
+
+/// One thing that can be set for an extension: a list, a slider or a switch.
+fn option_row(id: &str, option: &Setting, now: &serde_json::Value) -> adw::ActionRow {
+    let row: adw::ActionRow = if !option.choices.is_empty() {
+        let row = adw::ComboRow::new();
+        row.set_model(Some(&gtk4::StringList::new(&option.choices.iter().map(|c| c.title.as_str()).collect::<Vec<_>>())));
+        row.set_selected(option.choices.iter().position(|c| *now == *c.id).unwrap_or(0) as u32);
+        let (id, option) = (id.to_owned(), option.clone());
+        row.connect_selected_notify(move |row| {
+            if let Some(chosen) = option.choices.get(row.selected() as usize) {
+                set_option(row, &id, &option.id, chosen.id.as_str().into());
+            }
+        });
+        row.upcast()
+    } else if let Some((from, to)) = option.range() {
+        let row = adw::ActionRow::new();
+        let scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, from as f64, to as f64, 1.0);
+        scale.set_size_request(240, -1);
+        scale.set_valign(gtk4::Align::Center);
+        scale.set_draw_value(true);
+        scale.set_value_pos(gtk4::PositionType::Right);
+        let unit = option.unit.clone();
+        scale.set_format_value_func(move |_, v| format!("{v:.0}{unit}"));
+        scale.set_value(now.as_i64().unwrap_or(from) as f64);
+        scale.update_property(&[gtk4::accessible::Property::Label(&option.title)]);
+        let (id, option) = (id.to_owned(), option.id.clone());
+        let waiting: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
+        scale.connect_value_changed(move |scale| {
+            // once it rests for a moment, and not at every step of the way
+            if let Some(before) = waiting.borrow_mut().take() {
+                before.remove();
+            }
+            let (scale, id, option, done) = (scale.clone(), id.clone(), option.clone(), waiting.clone());
+            let later = glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                done.borrow_mut().take();
+                set_option(&scale, &id, &option, (scale.value().round() as i64).into());
+            });
+            *waiting.borrow_mut() = Some(later);
+        });
+        row.add_suffix(&scale);
+        row
+    } else {
+        let row = adw::SwitchRow::new();
+        row.set_active(now.as_bool().unwrap_or(false));
+        let (id, option) = (id.to_owned(), option.id.clone());
+        row.connect_active_notify(move |row| set_option(row, &id, &option, row.is_active().into()));
+        row.upcast()
+    };
+    row.set_title(&plain(&option.title));
+    row.set_subtitle(&plain(&option.explain));
+    row
+}
+
 fn extension_row(e: &Extension, permissions: &[Permission], look: &Rc<dyn Fn()>) -> adw::ExpanderRow {
     let row = adw::ExpanderRow::new();
     row.set_title(&plain(&e.name));
@@ -180,6 +252,9 @@ fn extension_row(e: &Extension, permissions: &[Permission], look: &Rc<dyn Fn()>)
                 go(Some(false));
             }
         });
+    }
+    for (option, now) in &e.options {
+        row.add_row(&option_row(&e.id, option, now));
     }
     for p in titles(&e.asks, permissions) {
         let one = adw::SwitchRow::new();
@@ -476,6 +551,7 @@ mod tests {
             running: false,
             problem: Some("It ended by itself".into()),
             theme: None,
+            options: Vec::new(),
         };
         assert_eq!(state(&e), "Does a thing", "one that is off has no problem");
         e.on = true;
@@ -588,6 +664,29 @@ mod tests {
         check("Normal").activate();
         run_for(1500);
         assert_eq!(choices()["extensions"]["os.zohara.keyboard-desk-keys"]["on"], false);
+
+        // what can be set for an extension, by hand and with the rows staying as they are
+        win.set_default_size(640, 620);
+        let sounds = row("Key sounds", &win).downcast::<adw::ExpanderRow>().unwrap();
+        sounds.set_expanded(true);
+        let of_sounds = |title: &str| all::<adw::ActionRow>(&sounds).into_iter().find(|r| r.title() == title).unwrap_or_else(|| panic!("no option {title}"));
+        let sound = of_sounds("Sound").downcast::<adw::ComboRow>().unwrap();
+        let volume = all::<gtk4::Scale>(&of_sounds("Volume")).remove(0);
+        let up = of_sounds("When a key comes up").downcast::<adw::SwitchRow>().unwrap();
+        assert_eq!((sound.selected(), volume.value(), up.is_active()), (0, 60.0, true));
+        sound.set_selected(4);
+        for step in 1..=30 {
+            volume.set_value(60.0 + f64::from(step));
+            run_for(5);
+        }
+        up.set_active(false);
+        run_for(2500);
+        assert_eq!(choices()["extensions"]["os.zohara.key-sounds"], serde_json::json!({"options": {"sound": "typewriter", "volume": 90, "up": false}}));
+        assert!(sound.is_mapped() && volume.is_mapped(), "the rows were not made anew");
+        run_for(300);
+        up.grab_focus();
+        picture("4c-options");
+        sounds.set_expanded(false);
 
         // the other place shows the same, by permission
         let page = adw::PreferencesPage::new();

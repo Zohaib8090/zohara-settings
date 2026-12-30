@@ -23,6 +23,56 @@ cat > "$to/extension.json" <<'JSON'
 { "format": 1, "id": "os.zohara.touch-controls", "name": "Touch controls", "summary": "Buttons and a stick on the touch screen that press the keys you choose",
   "publisher": "Zohara", "version": "0.1.0", "run": "touch-controls", "needs": { "overlay": 1, "keys": 1 } }
 JSON
+to=/usr/share/zohara/extensions/os.zohara.key-sounds
+mkdir -p "$to"
+# as its package has it
+cat > "$to/extension.json" <<'JSON'
+{
+  "format": 1,
+  "id": "os.zohara.key-sounds",
+  "name": "Key sounds",
+  "summary": "Every key press sounds like a mechanical keyboard, a typewriter or something else",
+  "publisher": "Zohara",
+  "version": "0.4.0",
+  "run": "key-sounds",
+  "needs": { "key-sounds": 1 },
+  "options": [
+    {
+      "id": "sound",
+      "title": "Sound",
+      "explain": "Press any key to hear it",
+      "usual": "clicky",
+      "choices": [
+        { "id": "clicky", "title": "Clicky switch" },
+        { "id": "deep", "title": "Deep switch" },
+        { "id": "soft", "title": "Soft switch" },
+        { "id": "spring", "title": "Old computer keyboard" },
+        { "id": "typewriter", "title": "Typewriter" },
+        { "id": "wood", "title": "Wooden blocks" },
+        { "id": "drops", "title": "Water drops" }
+      ]
+    },
+    { "id": "volume", "title": "Volume", "usual": 60, "from": 0, "to": 100, "unit": "%" },
+    { "id": "up", "title": "When a key comes up", "explain": "A second, quieter sound, as a real keyboard has", "usual": true },
+    {
+      "id": "own",
+      "title": "Space and Enter sound different",
+      "explain": "Off, every key sounds alike. The typewriter rings its bell on Enter only while this is on",
+      "usual": true
+    },
+    {
+      "id": "from",
+      "title": "Keyboards",
+      "usual": "both",
+      "choices": [
+        { "id": "both", "title": "All keyboards" },
+        { "id": "screen", "title": "Only the on-screen one" },
+        { "id": "real", "title": "Only real ones" }
+      ]
+    }
+  ]
+}
+JSON
 keyboard_theme() { # NAME TITLE BOARD KEY LETTER ENTER CORNERS
     local folder=/usr/share/zohara/extensions/os.zohara.keyboard-$1 colours
     mkdir -p "$folder"
@@ -35,7 +85,8 @@ keyboard_theme desk-keys 'Desk keys' '#25231f' '#4a463e' '#f3eee2' '#b4531f' '[5
 cat > /usr/share/zohara/extensions-api.json <<'JSON'
 { "format": 1, "apis": {
   "overlay": { "permission": { "title": "Show controls on the screen", "explain": "Draws buttons over your programs and hears touches on them. It cannot see anything else on the screen" }, "versions": {} },
-  "keys": { "permission": { "title": "Press keys", "explain": "Presses keys in the program you are using, while your finger is on one of its buttons. Allow this only for extensions you trust: with keys, commands can be typed too" }, "versions": {} } } }
+  "keys": { "permission": { "title": "Press keys", "explain": "Presses keys in the program you are using, while your finger is on one of its buttons. Allow this only for extensions you trust: with keys, commands can be typed too" }, "versions": {} },
+  "key-sounds": { "permission": {"title": "Play a sound for each key", "explain": "The system plays sounds of this extension when you press a key. The extension is told nothing: not which key, and not that one was pressed. It is silent in password boxes that the desktop can recognise, and on the lock screen"}, "versions": {} } } }
 JSON
 cat > /usr/bin/zohara-extensions <<'SH'
 #!/bin/sh

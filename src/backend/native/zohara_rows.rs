@@ -327,6 +327,14 @@ fn personalization() -> Vec<Section> {
                     later("appearance", "wallpaper_fit", "fill"),
                 ),
                 colour("Colour round it", "Where the picture does not reach", later("appearance", "wallpaper_colour", "#000000")),
+                row("Slideshow", "Its pictures take turns", Kind::Folder, later("appearance", "slideshow", "")),
+                choice(
+                    "Change the picture every",
+                    "",
+                    &[("Minute", 60i64), ("5 minutes", 300), ("15 minutes", 900), ("30 minutes", 1800), ("Hour", 3600), ("Day", 86400)],
+                    later("appearance", "slideshow_every", 1800i64),
+                ),
+                switch("Pictures in no order", "", later("appearance", "slideshow_shuffle", false)),
             ],
         ),
         section(

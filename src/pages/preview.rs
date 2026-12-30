@@ -34,6 +34,8 @@ pub struct Menu {
     pub icon: f64,
     pub radius: f64,
     pub recommended: bool,
+    /// Where it opens: `grid` (the corner), `centred` or `full`.
+    pub style: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -50,6 +52,10 @@ pub struct Look {
     pub hidden: bool,
     pub parts: Vec<String>,
     pub words: bool,
+    /// The programs' pictures on their buttons.
+    pub icons: bool,
+    /// The start button and programs in the middle.
+    pub centred: bool,
     pub buttons_left: bool,
     pub title_height: f64,
     pub button_size: f64,
@@ -92,6 +98,8 @@ pub fn look(shell: &str, compositor: &str) -> Look {
         hidden: text(shell, "bar", "visibility", "always") == "auto-hide",
         parts: toml_file::bars(shell).into_iter().next().map(|(_, p)| p).unwrap_or_else(|| ["launcher-button", "tasks", "spacer", "clock"].map(String::from).to_vec()),
         words: text(shell, "taskbar", "labels", "title") != "none",
+        icons: !matches!(toml_file::read(shell, "taskbar", "icons"), Some(Value::Bool(false))),
+        centred: yes(shell, "taskbar", "centred"),
         buttons_left: text(shell, "windows", "buttons", "right") == "left",
         title_height: number(shell, "ui.titlebar", "height", 32.0).clamp(16.0, 64.0),
         button_size: number(shell, "ui.buttons", "size", 20.0).clamp(8.0, 48.0),
@@ -104,8 +112,26 @@ pub fn look(shell: &str, compositor: &str) -> Look {
             icon: number(shell, "ui.menu", "icon", 32.0).clamp(12.0, 96.0),
             radius: number(shell, "ui.menu", "radius", number(shell, "look.glass", "radius", 10.0)).clamp(0.0, 32.0),
             recommended: !matches!(toml_file::read(shell, "launcher", "recommended"), Some(Value::Bool(false))),
+            style: text(shell, "launcher", "style", "grid"),
         },
     }
+}
+
+/// The parts with the start button and programs taken to the middle, as the desktop does it: what stood before them,
+/// a space, them, a space, all else.
+fn in_middle(parts: &[String]) -> Vec<String> {
+    let middle = |p: &str| matches!(p, "launcher-button" | "task-view" | "search" | "workspaces" | "tasks" | "pinned-apps");
+    if !parts.iter().any(|p| p == "launcher-button" || p == "tasks") {
+        return parts.to_vec();
+    }
+    let first = parts.iter().position(|p| middle(p)).unwrap_or(0);
+    let (before, rest) = parts.split_at(first);
+    let mut built: Vec<String> = before.iter().filter(|p| *p != "spacer").cloned().collect();
+    built.push("spacer".into());
+    built.extend(rest.iter().filter(|p| middle(p)).cloned());
+    built.push("spacer".into());
+    built.extend(rest.iter().filter(|p| !middle(p) && *p != "spacer").cloned());
+    built
 }
 
 /// How long a part is along the bar, in thicknesses of the bar.
@@ -168,27 +194,37 @@ fn draw_menu(cr: &gtk4::cairo::Context, look: &Look, panel: (f64, f64, f64), ink
     let (w, h) = SCREEN;
     let margin = if look.floating { look.margin } else { 0.0 };
     let t = look.thickness + margin;
-    let mw = (look.menu.width * 0.75).clamp(260.0, w - t - 20.0);
-    let mh = (look.menu.height * 0.75).clamp(240.0, h - t - 20.0);
-    let (x, y) = match look.edge.as_str() {
+    let full = look.menu.style == "full";
+    let side_bar = matches!(look.edge.as_str(), "left" | "right");
+    let mw = if full { w - 20.0 - if side_bar { t } else { 0.0 } } else { (look.menu.width * 0.75).clamp(260.0, w - t - 20.0) };
+    let mh = if full { h - 20.0 - if side_bar { 0.0 } else { t } } else { (look.menu.height * 0.75).clamp(240.0, h - t - 20.0) };
+    let columns = if full { 10 } else { look.menu.columns };
+    let (mut x, mut y) = match look.edge.as_str() {
         "top" => (10.0, t + 8.0),
         "left" => (t + 8.0, 10.0),
         "right" => (w - t - mw - 8.0, 10.0),
         _ => (10.0, h - t - mh - 8.0),
     };
+    if full || look.menu.style == "centred" {
+        if side_bar {
+            y = (h - mh) / 2.0;
+        } else {
+            x = (w - mw) / 2.0;
+        }
+    }
     rounded(cr, x, y, mw, mh, look.menu.radius);
     fill(cr, panel, 0.97);
     rounded(cr, x + 14.0, y + 14.0, mw - 28.0, 30.0, 8.0);
     fill(cr, ink, 0.10);
     words(cr, "Search apps...", x + 26.0, y + 29.0, 13.0, ink);
     let side = (look.menu.icon * 0.75).clamp(10.0, 60.0);
-    let cell = (mw - 28.0) / look.menu.columns as f64;
+    let cell = (mw - 28.0) / columns as f64;
     let footer = y + mh - 36.0;
     let bottom = footer - if look.menu.recommended { side + 46.0 } else { 0.0 };
     let tiles = |top: f64, until: f64| {
         let mut ty = top;
         while ty + side + 18.0 <= until {
-            for c in 0..look.menu.columns {
+            for c in 0..columns {
                 let cx = x + 14.0 + cell * c as f64 + cell / 2.0;
                 rounded(cr, cx - side / 2.0, ty, side.min(cell - 6.0), side, 6.0);
                 fill(cr, if c == 0 { look.accent } else { (0.55, 0.57, 0.62) }, 0.9);
@@ -280,11 +316,19 @@ fn draw(cr: &gtk4::cairo::Context, look: &Look, picture: Option<&gtk4::gdk_pixbu
     if look.hidden {
         return;
     }
-    let spacers = look.parts.iter().filter(|p| *p == "spacer").count().max(1) as f64;
+    let parts = if look.centred { in_middle(&look.parts) } else { look.parts.clone() };
+    let spacers = parts.iter().filter(|p| *p == "spacer").count().max(1) as f64;
     let room = ((length - need) / spacers).max(0.0);
+    // in the middle of the bar, not of what the other parts leave
+    let spaced: Vec<usize> = parts.iter().enumerate().filter(|(_, p)| *p == "spacer").map(|(i, _)| i).collect();
+    let taken = |some: &[String]| some.iter().map(|p| length_of(p, look.words && !side) * t + 10.0).sum::<f64>();
+    let shift = match spaced[..] {
+        [near, far] if look.centred => ((taken(&parts[far + 1..]) - taken(&parts[..near])) / 2.0).clamp(-room, room),
+        _ => 0.0,
+    };
     let mut at = 10.0;
-    for part in &look.parts {
-        let long = if part == "spacer" { room } else { length_of(part, look.words && !side) * t };
+    for (i, part) in parts.iter().enumerate() {
+        let long = if part == "spacer" { if spaced.first() == Some(&i) { room + shift } else if look.centred { room - shift } else { room } } else { length_of(part, look.words && !side) * t };
         // a side bar is narrow: parts are stacked and none is longer than a square and a half
         let long = if side && part != "spacer" { long.min(t * 1.4) } else { long };
         let (px, py, pw, ph) = if side { (bx, by + at, t, long) } else { (bx + at, by, long, t) };
@@ -299,8 +343,10 @@ fn draw(cr: &gtk4::cairo::Context, look: &Look, picture: Option<&gtk4::gdk_pixbu
                 for i in 0..2 {
                     let half = if side { ph / 2.0 } else { pw / 2.0 };
                     let (ix, iy) = if side { (px + t * 0.22, py + i as f64 * half + 4.0) } else { (px + i as f64 * half + 4.0, py + t * 0.22) };
-                    rounded(cr, ix, iy, t * 0.56, t * 0.56, 5.0);
-                    fill(cr, if i == 0 { look.accent } else { (0.55, 0.57, 0.62) }, 1.0);
+                    if look.icons || side || !look.words {
+                        rounded(cr, ix, iy, t * 0.56, t * 0.56, 5.0);
+                        fill(cr, if i == 0 { look.accent } else { (0.55, 0.57, 0.62) }, 1.0);
+                    }
                     if look.words && !side {
                         words(cr, if i == 0 { "Files" } else { "Browser" }, ix + t * 0.7, py + t / 2.0, (t * 0.3).min(20.0), ink);
                     }
@@ -406,6 +452,15 @@ pub fn widget(focus: Focus) -> gtk4::Widget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_middle_is_drawn_as_the_desktop_builds_it() {
+        let parts = ["separator", "launcher-button", "tasks", "spacer", "clock"].map(String::from);
+        assert_eq!(in_middle(&parts), ["separator", "spacer", "launcher-button", "tasks", "spacer", "clock"]);
+        let l = look("[taskbar]\ncentred = true\nicons = false\n[launcher]\nstyle = \"centred\"\n", "");
+        assert!(l.centred && !l.icons);
+        assert_eq!(l.menu.style, "centred");
+    }
 
     #[test]
     fn empty_files_are_the_desktop_as_it_comes() {

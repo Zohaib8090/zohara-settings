@@ -426,6 +426,8 @@ fn personalization() -> Vec<Section> {
                     &[("Title of the window", "title"), ("Name of the program", "program"), ("None, only the icon", "none")],
                     shell("taskbar", "labels", "title"),
                 ),
+                switch("Icons on the buttons", "Off: the words only", shell("taskbar", "icons", true)),
+                switch("Start button and apps in the middle", "As in Windows 11", shell("taskbar", "centred", false)),
                 choice("Click on the window in use", "", &[("Minimize it", "minimise"), ("Nothing", "keep")], shell("taskbar", "active_click", "minimise")),
                 choice(
                     "Middle click on a button",
@@ -460,6 +462,12 @@ fn personalization() -> Vec<Section> {
             "Start menu",
             "",
             vec![
+                choice(
+                    "Where it opens",
+                    "In the middle is the Windows 11 way",
+                    &[("In the corner", "grid"), ("In the middle", "centred"), ("Over the whole screen", "full")],
+                    shell("launcher", "style", "grid"),
+                ),
                 number("Width", "", (320.0, 1600.0, 20.0), shell("launcher", "width", 520i64)),
                 number("Height", "", (320.0, 1400.0, 20.0), shell("ui.menu", "height", 520i64)),
                 number("Programs in a line", "", (2.0, 10.0, 1.0), shell("ui.menu", "columns", 4i64)),

@@ -582,9 +582,10 @@ pub fn reveal(page: &gtk4::Widget, title: &str) {
 }
 
 fn reveal_try(page: gtk4::Widget, wanted: String, attempt: u32) {
-    let found = titles_in(&page).into_iter().find(|(t, w)| is_row(t, &wanted) && w.is_mapped());
+    let found = titles_in(&page).into_iter().find(|(t, w)| is_row(t, &wanted) && (w.is_mapped() || in_area(&page, w, false)));
     match found {
         Some((_, w)) => {
+            in_area(&page, &w, true);
             // Layout is only final a moment after the page appears.
             glib::timeout_add_local_once(std::time::Duration::from_millis(120), move || {
                 scroll_to(&w);
@@ -600,6 +601,22 @@ fn reveal_try(page: gtk4::Widget, wanted: String, attempt: u32) {
     }
 }
 
+/// Whether `w` is on one of the area pages under `page` (Personalization); with `turn`, that page is shown.
+fn in_area(page: &gtk4::Widget, w: &gtk4::Widget, turn: bool) -> bool {
+    let mut child = w.clone();
+    while child != *page {
+        let Some(parent) = child.parent() else { return false };
+        if let Some(stack) = parent.downcast_ref::<gtk4::Stack>().filter(|s| s.has_css_class(crate::pages::native::AREAS)) {
+            if turn {
+                stack.set_visible_child(&child);
+            }
+            return true;
+        }
+        child = parent;
+    }
+    false
+}
+
 /// Whether a title on the page is the row asked for. A list row has no line under its title, so it writes its help
 /// after the name, in brackets.
 fn is_row(title: &str, wanted: &str) -> bool {
@@ -613,15 +630,6 @@ fn scroll_to(w: &gtk4::Widget) {
     let adj = sw.vadjustment();
     let target = b.y() as f64 - (adj.page_size() - b.height() as f64) / 2.0;
     adj.set_value(target.clamp(adj.lower(), (adj.upper() - adj.page_size()).max(adj.lower())));
-}
-
-/// Scroll the page so that `w`, which may be taller than the window, starts at the top.
-pub fn scroll_to_start(w: &gtk4::Widget) {
-    let Some(sw) = w.ancestor(gtk4::ScrolledWindow::static_type()).and_then(|a| a.downcast::<gtk4::ScrolledWindow>().ok()) else { return };
-    let Some(content) = sw.child().and_then(|v| v.downcast::<gtk4::Viewport>().ok()).and_then(|v| v.child()) else { return };
-    let Some(b) = w.compute_bounds(&content) else { return };
-    let adj = sw.vadjustment();
-    adj.set_value((b.y() as f64 - 12.0).clamp(adj.lower(), (adj.upper() - adj.page_size()).max(adj.lower())));
 }
 
 #[cfg(test)]

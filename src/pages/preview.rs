@@ -16,6 +16,26 @@ const SCREEN: (f64, f64) = (960.0, 540.0);
 /// How high the drawing is on the page.
 const HEIGHT: i32 = 300;
 
+/// What part of the desktop a drawing is about: the page of an area shows its own part, larger.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Focus {
+    Desktop,
+    Bar,
+    Window,
+    Menu,
+}
+
+/// The Start menu as the settings have it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Menu {
+    pub width: f64,
+    pub height: f64,
+    pub columns: usize,
+    pub icon: f64,
+    pub radius: f64,
+    pub recommended: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Look {
     pub dark: bool,
@@ -35,6 +55,7 @@ pub struct Look {
     pub button_size: f64,
     pub radius: f64,
     pub wallpaper: String,
+    pub menu: Menu,
 }
 
 /// `#rrggbb` as parts of one; the usual blue for anything else.
@@ -76,6 +97,14 @@ pub fn look(shell: &str, compositor: &str) -> Look {
         button_size: number(shell, "ui.buttons", "size", 20.0).clamp(8.0, 48.0),
         radius: number(shell, "look.glass", "radius", 10.0).clamp(0.0, 32.0),
         wallpaper: text(compositor, "appearance", "wallpaper", ""),
+        menu: Menu {
+            width: number(shell, "launcher", "width", 520.0).clamp(320.0, 1600.0),
+            height: number(shell, "ui.menu", "height", 520.0).clamp(320.0, 1400.0),
+            columns: number(shell, "ui.menu", "columns", 4.0).clamp(2.0, 10.0) as usize,
+            icon: number(shell, "ui.menu", "icon", 32.0).clamp(12.0, 96.0),
+            radius: number(shell, "ui.menu", "radius", number(shell, "look.glass", "radius", 10.0)).clamp(0.0, 32.0),
+            recommended: !matches!(toml_file::read(shell, "launcher", "recommended"), Some(Value::Bool(false))),
+        },
     }
 }
 
@@ -117,8 +146,69 @@ fn words(cr: &gtk4::cairo::Context, text: &str, x: f64, y: f64, size: f64, colou
     let _ = cr.show_text(text);
 }
 
+/// The part of the screen a drawing of `focus` shows: x, y, width and height in the points of `SCREEN`.
+fn region(look: &Look, focus: Focus) -> (f64, f64, f64, f64) {
+    let (w, h) = SCREEN;
+    let margin = if look.floating { look.margin } else { 0.0 };
+    let deep = look.thickness + margin + 60.0;
+    match focus {
+        Focus::Desktop | Focus::Menu => (0.0, 0.0, w, h),
+        Focus::Window => (200.0, 70.0, 560.0, 360.0),
+        Focus::Bar => match look.edge.as_str() {
+            "top" => (0.0, 0.0, w, deep),
+            "left" => (0.0, 0.0, deep + 140.0, h),
+            "right" => (w - deep - 140.0, 0.0, deep + 140.0, h),
+            _ => (0.0, h - deep, w, deep),
+        },
+    }
+}
+
+/// The Start menu, open beside the bar. Its size is the chosen one, held to what fits this small screen.
+fn draw_menu(cr: &gtk4::cairo::Context, look: &Look, panel: (f64, f64, f64), ink: (f64, f64, f64)) {
+    let (w, h) = SCREEN;
+    let margin = if look.floating { look.margin } else { 0.0 };
+    let t = look.thickness + margin;
+    let mw = (look.menu.width * 0.75).clamp(260.0, w - t - 20.0);
+    let mh = (look.menu.height * 0.75).clamp(240.0, h - t - 20.0);
+    let (x, y) = match look.edge.as_str() {
+        "top" => (10.0, t + 8.0),
+        "left" => (t + 8.0, 10.0),
+        "right" => (w - t - mw - 8.0, 10.0),
+        _ => (10.0, h - t - mh - 8.0),
+    };
+    rounded(cr, x, y, mw, mh, look.menu.radius);
+    fill(cr, panel, 0.97);
+    rounded(cr, x + 14.0, y + 14.0, mw - 28.0, 30.0, 8.0);
+    fill(cr, ink, 0.10);
+    words(cr, "Search apps...", x + 26.0, y + 29.0, 13.0, ink);
+    let side = (look.menu.icon * 0.75).clamp(10.0, 60.0);
+    let cell = (mw - 28.0) / look.menu.columns as f64;
+    let footer = y + mh - 36.0;
+    let bottom = footer - if look.menu.recommended { side + 46.0 } else { 0.0 };
+    let tiles = |top: f64, until: f64| {
+        let mut ty = top;
+        while ty + side + 18.0 <= until {
+            for c in 0..look.menu.columns {
+                let cx = x + 14.0 + cell * c as f64 + cell / 2.0;
+                rounded(cr, cx - side / 2.0, ty, side.min(cell - 6.0), side, 6.0);
+                fill(cr, if c == 0 { look.accent } else { (0.55, 0.57, 0.62) }, 0.9);
+                rounded(cr, cx - (cell * 0.3), ty + side + 6.0, cell * 0.6, 6.0, 3.0);
+                fill(cr, ink, 0.3);
+            }
+            ty += side + 30.0;
+        }
+    };
+    tiles(y + 58.0, bottom);
+    if look.menu.recommended {
+        words(cr, "Recommended", x + 16.0, bottom + 10.0, 13.0, ink);
+        tiles(bottom + 24.0, footer);
+    }
+    words(cr, "User", x + 16.0, footer + 18.0, 13.0, ink);
+    words(cr, "Power", x + mw - 60.0, footer + 18.0, 13.0, ink);
+}
+
 /// Draws the screen in a box of `SCREEN` points; the caller scales it.
-fn draw(cr: &gtk4::cairo::Context, look: &Look, picture: Option<&gtk4::gdk_pixbuf::Pixbuf>) {
+fn draw(cr: &gtk4::cairo::Context, look: &Look, picture: Option<&gtk4::gdk_pixbuf::Pixbuf>, focus: Focus) {
     let (w, h) = SCREEN;
     let (panel, ink, window) = if look.dark {
         ((0.22, 0.23, 0.28), (0.95, 0.95, 0.97), (0.16, 0.17, 0.21))
@@ -182,6 +272,9 @@ fn draw(cr: &gtk4::cairo::Context, look: &Look, picture: Option<&gtk4::gdk_pixbu
         "right" => (w - margin - seen, start, seen, length),
         _ => (start, h - margin - seen, length, seen),
     };
+    if focus == Focus::Menu {
+        draw_menu(cr, look, panel, ink);
+    }
     rounded(cr, bx, by, bw, bh, if look.floating { look.radius } else { 0.0 });
     fill(cr, panel, 0.94);
     if look.hidden {
@@ -260,9 +353,8 @@ fn files() -> (String, String) {
 }
 
 /// The drawing, which keeps itself up to date while it is on the screen.
-pub fn widget() -> gtk4::Widget {
+pub fn widget(focus: Focus) -> gtk4::Widget {
     let area = gtk4::DrawingArea::new();
-    area.set_content_height(HEIGHT);
     area.set_hexpand(true);
     area.set_tooltip_text(Some("How the desktop looks with these settings"));
 
@@ -270,21 +362,25 @@ pub fn widget() -> gtk4::Widget {
     let load = |path: &str| (!path.is_empty()).then(|| gtk4::gdk_pixbuf::Pixbuf::from_file_at_scale(path, 640, 640, true).ok()).flatten();
     let (shell, compositor) = files();
     let first = look(&shell, &compositor);
+    // a bar along the top or bottom is a strip: no empty room above and below it
+    let strip = focus == Focus::Bar && first.edge != "left" && first.edge != "right";
+    area.set_content_height(if strip { HEIGHT * 2 / 5 } else { HEIGHT });
     let picture = load(&first.wallpaper);
     let state: Rc<RefCell<State>> = Rc::new(RefCell::new((first, picture)));
 
     let shown = state.clone();
     area.set_draw_func(move |_, cr, width, height| {
-        let (w, h) = SCREEN;
+        let state = shown.borrow();
+        let (x, y, w, h) = region(&state.0, focus);
         let by = (f64::from(width) / w).min(f64::from(height) / h);
         cr.translate((f64::from(width) - w * by) / 2.0, (f64::from(height) - h * by) / 2.0);
         cr.scale(by, by);
-        rounded(cr, 0.0, 0.0, w, h, 24.0);
+        cr.translate(-x, -y);
+        rounded(cr, x, y, w, h, 24.0);
         cr.clip();
-        let state = shown.borrow();
-        draw(cr, &state.0, state.1.as_ref());
+        draw(cr, &state.0, state.1.as_ref(), focus);
         // an edge, so that the screen is told apart from the page
-        rounded(cr, 0.0, 0.0, w, h, 24.0);
+        rounded(cr, x, y, w, h, 24.0);
         cr.set_source_rgba(0.5, 0.52, 0.6, 0.6);
         cr.set_line_width(4.0);
         let _ = cr.stroke();
@@ -317,6 +413,17 @@ mod tests {
         assert!(look.dark && !look.floating && !look.hidden && look.words && !look.buttons_left);
         assert_eq!((look.edge.as_str(), look.thickness), ("bottom", 48.0));
         assert_eq!(look.parts.len(), 4);
+    }
+
+    #[test]
+    fn each_area_shows_its_own_part_of_the_screen() {
+        let l = look("[[bar]]\nedge = \"bottom\"\n[ui.menu]\ncolumns = 6\n", "");
+        assert_eq!(l.menu.columns, 6);
+        assert!(l.menu.recommended);
+        let (_, y, w, h) = region(&l, Focus::Bar);
+        assert_eq!((y + h, w), (SCREEN.1, SCREEN.0), "the bar's part ends where the screen does");
+        assert!(region(&l, Focus::Window).2 < SCREEN.0);
+        assert_eq!(region(&l, Focus::Menu), (0.0, 0.0, SCREEN.0, SCREEN.1));
     }
 
     #[test]

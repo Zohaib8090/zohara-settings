@@ -2,6 +2,7 @@
 //! off the UI thread; a row whose setting this computer does not have is left out, and one whose change was not taken goes back
 //! to what the desktop really has and says why.
 
+use super::preview::Focus;
 use crate::backend::desktop_env::{self, Desktop};
 use crate::backend::native::{self, Kind, Place, Row, Section, Value};
 use crate::backend::settings_apps;
@@ -569,66 +570,117 @@ pub fn personalization(desktop: Desktop, own: &[gtk4::Widget]) -> gtk4::Widget {
         here.add(w);
     }
     root.append(&here);
-    let all = sections(desktop, "Personalization");
     if desktop == Desktop::Zohara {
-        root.append(&jumps(desktop, &root));
+        return areas(desktop, scroll, &root);
     }
-    root.append(&all);
-    if desktop == Desktop::Zohara {
-        match native::zohara::shell_text() {
-            Some(text) => root.append(&bar_parts(&text)),
-            None => root.append(&sizes_group()),
-        }
-    }
+    root.append(&sections(desktop, "Personalization"));
+    root.append(&sizes_group());
     if let Some(g) = own_settings_group(desktop) {
         root.append(&g);
     }
-    if desktop != Desktop::Zohara {
-        return scroll.upcast();
-    }
-    // the drawing stays in sight while the page under it is scrolled
-    let page = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-    let preview = super::preview::widget();
-    preview.set_margin_top(12);
-    preview.set_margin_bottom(6);
-    scroll.set_vexpand(true);
-    page.append(&preview);
-    page.append(&scroll);
-    page.upcast()
+    scroll.upcast()
 }
 
-fn children(of: &impl IsA<gtk4::Widget>) -> Vec<gtk4::Widget> {
-    std::iter::successors(of.as_ref().first_child(), |w| w.next_sibling()).collect()
-}
+/// The stack of Personalization's pages: the list of areas and one page for each. "Find a setting" turns to the page its
+/// row is on (`search.rs`).
+pub const AREAS: &str = "area-stack";
 
-/// A button for each section of a long page, which goes there.
-fn jumps(desktop: Desktop, root: &gtk4::Box) -> gtk4::FlowBox {
-    let flow = gtk4::FlowBox::new();
-    flow.set_selection_mode(gtk4::SelectionMode::None);
-    flow.set_max_children_per_line(20);
-    flow.set_column_spacing(6);
-    flow.set_row_spacing(6);
-    let mut names: Vec<String> = native::sections(desktop, "Personalization").into_iter().map(|s| s.title).collect();
-    names.push(PARTS_TITLE.to_string());
-    for name in names {
-        let button = gtk4::Button::with_label(&name);
-        button.add_css_class("pill-jump");
-        let root = root.downgrade();
-        button.connect_clicked(move |_| {
-            let wanted = glib::markup_escape_text(&name);
-            let found = root.upgrade().and_then(|r| {
-                // the sections stand in boxes of their own in the page's column
-                let boxes = children(&r);
-                let groups = boxes.iter().flat_map(|b| children(b)).chain(boxes.iter().cloned());
-                groups.into_iter().find(|w| w.downcast_ref::<adw::PreferencesGroup>().is_some_and(|g| g.title().starts_with(wanted.as_str())))
-            });
-            if let Some(w) = found {
-                crate::search::scroll_to_start(&w);
+/// An area of Personalization: its title (that of its section), its icon, what is in it, and what its drawing shows.
+const AREA_LIST: [(&str, &str, &str, Option<Focus>); 11] = [
+    ("Background", "preferences-desktop-wallpaper-symbolic", "Picture, colour and slideshow", Some(Focus::Desktop)),
+    ("Look", "applications-graphics-symbolic", "Dark or light, accent colour, animations, shadows, pointer", Some(Focus::Window)),
+    ("Bars", "view-continuous-symbolic", "Where the bars are and how large", Some(Focus::Bar)),
+    (PARTS_TITLE, "view-grid-symbolic", "What stands on each bar", Some(Focus::Bar)),
+    ("Taskbar and clock", "preferences-system-time-symbolic", "Buttons, names and icons, clock, tray", Some(Focus::Bar)),
+    ("Start menu", "view-app-grid-symbolic", "Size, programs, search and quicklinks", Some(Focus::Menu)),
+    ("Window frames", "window-symbolic", "Title bar, buttons and border", Some(Focus::Window)),
+    ("Windows", "view-dual-symbolic", "Focus, snapping, switching between windows", Some(Focus::Window)),
+    ("Desktops", "view-paged-symbolic", "How many, the cube and the overview", Some(Focus::Desktop)),
+    ("Corners of the screen", "view-restore-symbolic", "What a corner does", Some(Focus::Desktop)),
+    ("Icons and fonts", "font-x-generic-symbolic", "Icon set and fonts", None),
+];
+
+/// Zohara's Personalization: a button for each area, each with a page of its own. `top` is what stands above the buttons.
+fn areas(desktop: Desktop, scroll: gtk4::ScrolledWindow, top: &gtk4::Box) -> gtk4::Widget {
+    let stack = gtk4::Stack::new();
+    stack.add_css_class(AREAS);
+    stack.set_vhomogeneous(false);
+    stack.set_transition_type(gtk4::StackTransitionType::SlideLeftRight);
+    // the list stays where the page's column was
+    let list = adw::PreferencesGroup::new();
+    top.append(&list);
+    stack.add_named(&scroll, Some("areas"));
+
+    let holder = sections(desktop, "Personalization");
+    let parts = native::zohara::shell_text().map(|text| bar_parts(&text));
+    for (title, icon, note, focus) in AREA_LIST {
+        let (page, column) = shell(title);
+        let back = gtk4::Button::with_label("‹  Personalization");
+        back.add_css_class("flat");
+        back.set_halign(gtk4::Align::Start);
+        let weak = stack.downgrade();
+        back.connect_clicked(move |_| {
+            if let Some(stack) = weak.upgrade() {
+                stack.set_visible_child_name("areas");
             }
         });
-        flow.append(&button);
+        column.prepend(&back);
+        if let Some(focus) = focus {
+            column.append(&super::preview::widget(focus));
+        }
+        if title == PARTS_TITLE {
+            match &parts {
+                Some(parts) => column.append(parts),
+                None => column.append(&sizes_group()),
+            }
+        }
+        stack.add_named(&page, Some(title));
+
+        let row = adw::ActionRow::new();
+        row.set_title(title);
+        row.set_subtitle(note);
+        row.add_prefix(&gtk4::Image::from_icon_name(icon));
+        row.add_suffix(&gtk4::Image::from_icon_name("go-next-symbolic"));
+        row.set_activatable(true);
+        let weak = stack.downgrade();
+        row.connect_activated(move |_| {
+            if let Some(stack) = weak.upgrade() {
+                stack.set_visible_child_name(title);
+            }
+        });
+        list.add(&row);
     }
-    flow
+    // the sections fill in a moment later: each goes to its page as it comes
+    let weak = stack.downgrade();
+    glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
+        let Some(stack) = weak.upgrade() else { return glib::ControlFlow::Break };
+        if holder.first_child().is_none() {
+            return glib::ControlFlow::Continue;
+        }
+        while let Some(child) = holder.first_child() {
+            holder.remove(&child);
+            let title = child.downcast_ref::<adw::PreferencesGroup>().map(|g| g.title().to_string()).unwrap_or_default();
+            // a section with no page of its own stays under the list
+            let target = AREA_LIST.iter().find(|a| glib::markup_escape_text(a.0) == title.as_str());
+            let column = target
+                .and_then(|a| stack.child_by_name(a.0))
+                .and_then(|page| page.downcast::<gtk4::ScrolledWindow>().ok())
+                .and_then(|page| page.child())
+                .and_then(|view| view.first_child().or(Some(view)))
+                .and_then(|w| w.downcast::<gtk4::Box>().ok());
+            match (column, stack.child_by_name("areas")) {
+                (Some(column), _) => column.append(&child),
+                (None, Some(_)) => {
+                    if let Some(list_parent) = stack.child_by_name("areas").and_then(|p| p.downcast::<gtk4::ScrolledWindow>().ok()).and_then(|p| p.child()).and_then(|v| v.first_child()).and_then(|w| w.downcast::<gtk4::Box>().ok()) {
+                        list_parent.append(&child);
+                    }
+                }
+                _ => {}
+            }
+        }
+        glib::ControlFlow::Break
+    });
+    stack.upcast()
 }
 
 const PARTS_TITLE: &str = "Parts of the bars";

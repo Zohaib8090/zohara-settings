@@ -475,6 +475,7 @@ mod tests {
             allowed: Default::default(),
             running: false,
             problem: Some("It ended by itself".into()),
+            theme: None,
         };
         assert_eq!(state(&e), "Does a thing", "one that is off has no problem");
         e.on = true;

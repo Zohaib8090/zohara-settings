@@ -19,6 +19,13 @@ fn message(from: &impl IsA<gtk4::Widget>, title: &str, body: &str) {
     d.present(Some(from));
 }
 
+/// Hides `w` until it is known that extensions can be installed on this computer.
+pub fn only_if_offered(w: &impl IsA<gtk4::Widget>) {
+    let w = w.as_ref().clone();
+    w.set_visible(false);
+    in_background(ext::is_offered, move |yes| w.set_visible(yes));
+}
+
 /// Calls `show` with what is true now, and again whenever something changed, for as long as `on` is on the screen.
 fn follow(on: &impl IsA<gtk4::Widget>, show: impl Fn(&Now) + 'static) -> Rc<dyn Fn()> {
     let last: Rc<RefCell<Option<Now>>> = Rc::default();
@@ -299,6 +306,7 @@ pub fn permissions_group() -> adw::PreferencesGroup {
     let g = adw::PreferencesGroup::new();
     g.set_title("Extension permissions");
     g.set_description(Some("Everything an extension can be allowed to do. A change counts at once."));
+    only_if_offered(&g);
     let rows: Rc<RefCell<Vec<gtk4::Widget>>> = Rc::default();
     let group = g.clone();
     follow(&g, move |now| {
@@ -406,6 +414,19 @@ mod tests {
     fn choices() -> serde_json::Value {
         let file = std::path::Path::new(&std::env::var_os("XDG_CONFIG_HOME").unwrap()).join("zohara/extensions.json");
         serde_json::from_str(&std::fs::read_to_string(file).unwrap_or_default()).unwrap_or_default()
+    }
+
+    /// Without the program, and without a channel that has it, there is nothing to see.
+    #[test]
+    #[ignore = "needs a screen and tests/extensions-test.sh"]
+    fn live_not_offered() {
+        adw::init().unwrap();
+        let (page, group) = (adw::PreferencesPage::new(), permissions_group());
+        page.add(&group);
+        let win = adw::Window::builder().content(&page).build();
+        win.present();
+        run_for(2500);
+        assert!(!ext::is_offered() && !group.is_visible());
     }
 
     /// The real pages, pressed the way a person does. tests/extensions-test.sh prepares the computer for it.

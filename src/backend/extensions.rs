@@ -207,6 +207,16 @@ pub fn is_installed() -> bool {
     Path::new(PROGRAM).is_file()
 }
 
+/// Whether the switch can work here: the program is installed, or the channel this computer follows has its package. Until then no page shows
+/// anything about extensions. The channel is asked once per run.
+pub fn is_offered() -> bool {
+    static OFFERED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    is_installed()
+        || *OFFERED.get_or_init(|| {
+            Command::new("pacman").args(["-Si", PACKAGE]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+        })
+}
+
 /// The main switch. On installs the program the first time; the package lists already on the computer are used, as for the desktop.
 pub fn set_enabled(on: bool) -> Result<(), String> {
     let p = Places::usual();

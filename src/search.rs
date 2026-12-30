@@ -441,6 +441,10 @@ pub fn attach(
             if !crate::pages::zohara_ai::visible() {
                 hits.retain(|h| h.page != "Zohara Agent");
             }
+            let about_extensions = |h: &Entry| h.title == "Extensions" || h.title == "Extension permissions";
+            if hits.iter().any(|h| about_extensions(h)) && !crate::backend::extensions::is_offered() {
+                hits.retain(|h| !about_extensions(h));
+            }
             if q.trim().is_empty() {
                 shown.borrow_mut().clear();
                 popover.popdown();

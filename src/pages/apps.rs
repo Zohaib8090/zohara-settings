@@ -1466,6 +1466,7 @@ pub fn build() -> gtk4::Widget {
         let root = root.clone();
         extensions.connect_activated(move |_| super::extensions::open(root.upcast_ref()));
     }
+    super::extensions::only_if_offered(&extensions);
     more.add(&extensions);
     let android = nav_row("Android apps", "Make Android apps run on more apps: look like a normal phone, support apps made for ARM phones", "phone-symbolic");
     {

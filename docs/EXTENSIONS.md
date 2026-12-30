@@ -15,7 +15,10 @@ The extensions themselves, the program that runs them and the API are in the rep
 **Off means off.** The switch writes `"enabled": false` and removes the autostart entry. The program sees the change and ends itself with every
 extension; the switch waits for that, and says so if it did not happen. While it is off nothing of it runs, so nothing answers a call.
 
-**On for the first time** installs the package `zohara-extensions`. Until a channel has that package, the switch goes back and says so.
+**On for the first time** installs the package `zohara-extensions`.
+
+**Shown only where it can work.** Until the computer's channel has that package, or it is installed, neither place is there and the search does not
+find them. So a build of this app can go to a channel before the package does. On each channel they appear by themselves once it has it.
 
 The texts of the permissions come from the API's own list, so a new one shows up here without a change to this app.
 

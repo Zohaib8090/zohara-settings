@@ -10,6 +10,13 @@ export HOME; HOME=$(mktemp -d)
 export XDG_CONFIG_HOME=$HOME/.config XDG_RUNTIME_DIR=$HOME/run GSK_RENDERER=cairo GDK_BACKEND=x11 NO_AT_BRIDGE=1 ADW_DEBUG_COLOR_SCHEME=prefer-dark
 mkdir -p "$XDG_CONFIG_HOME"; mkdir -m700 "$XDG_RUNTIME_DIR"
 
+Xvfb :77 -screen 0 700x620x24 > /dev/null 2>&1 &
+trap 'kill %1' EXIT
+export DISPLAY=:77
+sleep 2
+# before there is a program, and no channel here has it
+dbus-run-session -- cargo test --locked live_not_offered -- --ignored
+
 to=/usr/share/zohara/extensions/os.zohara.touch-controls
 mkdir -p "$to"
 cat > "$to/extension.json" <<'JSON'
@@ -33,10 +40,6 @@ rm -f "$status"
 SH
 chmod 755 /usr/bin/zohara-extensions
 
-Xvfb :77 -screen 0 700x620x24 > /dev/null 2>&1 &
-trap 'kill %1' EXIT
-export DISPLAY=:77
-sleep 2
 dbus-run-session -- cargo test --locked live_extensions -- --ignored --nocapture
 # in the log too, for whoever cannot fetch the pictures
 for p in "$PICTURES"/*.png; do

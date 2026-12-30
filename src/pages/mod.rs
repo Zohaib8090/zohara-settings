@@ -81,6 +81,12 @@ pub fn in_list(row: &impl gtk4::prelude::IsA<gtk4::Widget>) -> gtk4::ListBox {
 /// pickers, the Wi-Fi expander and others were all like that. This walks a freshly built page and moves every such
 /// row into a list, keeping consecutive rows together in one list so they still look like one card. Rows that already
 /// sit in a list (every `PreferencesGroup`, `in_list`) are left alone. Returns how many rows it had to move.
+/// Whether a label is worth wrapping: a short word ("On", "System") makes no page too wide, and broken in two it reads
+/// as nonsense.
+fn can_break(text: &str) -> bool {
+    text.chars().count() > 12
+}
+
 /// A label that cannot wrap or shorten itself makes the whole page at least as wide as its text, so on a narrow window the
 /// page ran past the edge of the window. This walks a freshly built page and lets every such label wrap (labels that
 /// already wrap or end in "..." are left alone). At the normal window width nothing changes: a label only wraps when it
@@ -93,7 +99,7 @@ pub fn let_labels_wrap(root: &gtk4::Widget) -> usize {
         if let Some(l) = w.downcast_ref::<gtk4::Label>() {
             // a button's own caption stays on one line ("Update all" must not break into "Upd-ate all")
             let in_button = l.parent().map(|p| p.is::<gtk4::Button>()).unwrap_or(false);
-            if !in_button && !l.wraps() && l.ellipsize() == gtk4::pango::EllipsizeMode::None && !l.is_single_line_mode() && l.text().len() > 1 {
+            if !in_button && !l.wraps() && l.ellipsize() == gtk4::pango::EllipsizeMode::None && !l.is_single_line_mode() && can_break(&l.text()) {
                 l.set_wrap(true);
                 l.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
                 changed += 1;
@@ -160,4 +166,14 @@ pub fn adopt_orphan_rows(root: &gtk4::Widget) -> usize {
         }
     }
     moved
+}
+
+#[cfg(test)]
+mod wrap_tests {
+    #[test]
+    fn short_words_are_left_whole() {
+        assert!(!super::can_break("On"));
+        assert!(!super::can_break("System"));
+        assert!(super::can_break("Videos play smoothly and use less battery."));
+    }
 }

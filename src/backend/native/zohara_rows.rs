@@ -407,6 +407,12 @@ fn personalization() -> Vec<Section> {
                 switch("Pictures of the windows", "While the pointer rests on a button", part("tasks", "thumbnails", true)),
                 switch("Only the windows of this desktop", "", later("windows", "taskbar_this_desktop", false)),
                 choice(
+                    "Mark under a button",
+                    "Shows that the program is open",
+                    &[("Short bar", "pill"), ("Dot", "dot"), ("Line", "line"), ("Nothing", "none")],
+                    shell("taskbar", "indicator", "pill"),
+                ),
+                choice(
                     "Words on the buttons",
                     "",
                     &[("Title of the window", "title"), ("Name of the program", "program"), ("None, only the icon", "none")],

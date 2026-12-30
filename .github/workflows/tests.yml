@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # the desktops are here for their menu entries: desktop-settings-test.sh looks for ones we do not stand in for
-      - run: sh tests/ci-install.sh desktop-file-utils cinnamon xfce4 xfce4-notifyd xfce4-screensaver
+      - run: sh tests/ci-install.sh desktop-file-utils cinnamon xfce4 xfce4-notifyd xfce4-screensaver xorg-server-xvfb imagemagick ttf-dejavu adwaita-icon-theme
 
       - name: Shell tests
         run: |
@@ -34,6 +34,18 @@ jobs:
       - name: The code's own tests
         if: ${{ !cancelled() }}
         run: cargo test --locked
+
+      - name: The extension switches on a screen
+        if: ${{ !cancelled() }}
+        run: bash tests/extensions-test.sh pictures
+
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-extensions
+          path: pictures
+          if-no-files-found: warn
 
   desktop:
     name: In ${{ matrix.desktop }}

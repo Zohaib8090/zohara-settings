@@ -584,7 +584,7 @@ pub fn reveal(page: &gtk4::Widget, title: &str) {
 }
 
 fn reveal_try(page: gtk4::Widget, wanted: String, attempt: u32) {
-    let found = titles_in(&page).into_iter().find(|(t, w)| normalize(t) == wanted && w.is_mapped());
+    let found = titles_in(&page).into_iter().find(|(t, w)| is_row(t, &wanted) && w.is_mapped());
     match found {
         Some((_, w)) => {
             // Layout is only final a moment after the page appears.
@@ -600,6 +600,12 @@ fn reveal_try(page: gtk4::Widget, wanted: String, attempt: u32) {
         }
         None => {}
     }
+}
+
+/// Whether a title on the page is the row asked for. A list row has no line under its title, so it writes its help
+/// after the name, in brackets.
+fn is_row(title: &str, wanted: &str) -> bool {
+    normalize(title) == wanted || title.split_once(" (").is_some_and(|(name, _)| normalize(name) == wanted)
 }
 
 fn scroll_to(w: &gtk4::Widget) {
@@ -618,4 +624,17 @@ pub fn scroll_to_start(w: &gtk4::Widget) {
     let Some(b) = w.compute_bounds(&content) else { return };
     let adj = sw.vadjustment();
     adj.set_value((b.y() as f64 - 12.0).clamp(adj.lower(), (adj.upper() - adj.page_size()).max(adj.lower())));
+}
+
+#[cfg(test)]
+mod row_tests {
+    use super::*;
+
+    #[test]
+    fn a_row_with_its_help_in_brackets_is_still_found() {
+        let wanted = normalize("Quicklinks");
+        assert!(is_row("Quicklinks", &wanted));
+        assert!(is_row("Quicklinks (word=address, with commas)", &wanted));
+        assert!(!is_row("Other quicklinks", &wanted));
+    }
 }

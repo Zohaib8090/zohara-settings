@@ -327,6 +327,14 @@ fn personalization() -> Vec<Section> {
                     later("appearance", "wallpaper_fit", "fill"),
                 ),
                 colour("Colour round it", "Where the picture does not reach", later("appearance", "wallpaper_colour", "#000000")),
+                row("Slideshow", "Its pictures take turns", Kind::Folder, later("appearance", "slideshow", "")),
+                choice(
+                    "Change the picture every",
+                    "",
+                    &[("Minute", 60i64), ("5 minutes", 300), ("15 minutes", 900), ("30 minutes", 1800), ("Hour", 3600), ("Day", 86400)],
+                    later("appearance", "slideshow_every", 1800i64),
+                ),
+                switch("Pictures in no order", "", later("appearance", "slideshow_shuffle", false)),
             ],
         ),
         section(
@@ -407,6 +415,12 @@ fn personalization() -> Vec<Section> {
                 switch("Pictures of the windows", "While the pointer rests on a button", part("tasks", "thumbnails", true)),
                 switch("Only the windows of this desktop", "", later("windows", "taskbar_this_desktop", false)),
                 choice(
+                    "Mark under a button",
+                    "Shows that the program is open",
+                    &[("Short bar", "pill"), ("Dot", "dot"), ("Line", "line"), ("Nothing", "none")],
+                    shell("taskbar", "indicator", "pill"),
+                ),
+                choice(
                     "Words on the buttons",
                     "",
                     &[("Title of the window", "title"), ("Name of the program", "program"), ("None, only the icon", "none")],
@@ -432,6 +446,14 @@ fn personalization() -> Vec<Section> {
                 choice("Second line of the clock", "", &CLOCK_LINES, shell("clock", "second_line", "")),
                 switch("Count of notifications", "On the bell", part("notifications", "show_count", true)),
                 sizes("Tray icons before the arrow", "", "Automatic", &[0, 1, 2, 3, 4, 5, 6, 8, 10, 12], part("tray", "max_visible", "")),
+                row(
+                    "Tray icons never shown",
+                    "The name in the icon's tip, with commas between them",
+                    Kind::Names,
+                    part("tray", "hidden", Value::List(Vec::new())),
+                ),
+                sizes("Space between tray icons", "", "Automatic", &[0, 2, 4, 6, 8, 12, 16, 24], part("tray", "spacing", "")),
+                switch("Open the tray arrow on hover", "While the pointer rests on it", part("tray", "hover", false)),
             ],
         ),
         section(
@@ -447,6 +469,19 @@ fn personalization() -> Vec<Section> {
                 sizes("Round corners", "", "As the look", &ROUND, shell("ui.menu", "radius", "")),
                 switch("Recommended", "", shell("launcher", "recommended", true)),
                 switch("Programs used often come first", "Off: nothing is counted", shell("launcher", "rank_by_use", true)),
+                switch("Emoji in search", "Typing a name such as rocket offers the emoji; press it to copy", shell("launcher", "emoji", true)),
+                choice(
+                    "Search the web",
+                    "Offered when nothing on this computer matches; nothing is sent until you press it",
+                    &[("DuckDuckGo", "duckduckgo"), ("Google", "google"), ("Bing", "bing"), ("Brave", "brave"), ("Startpage", "startpage"), ("Off", "off")],
+                    shell("launcher", "web_search", "duckduckgo"),
+                ),
+                row(
+                    "Quicklinks",
+                    "word=address, commas between; {q} = the words after it",
+                    Kind::Names,
+                    shell("launcher", "links", Value::List(Vec::new())),
+                ),
             ],
         ),
         section(
@@ -506,6 +541,7 @@ fn personalization() -> Vec<Section> {
                 number("How many", "", (1.0, 16.0, 1.0), toml("desktops", "count", 4i64)),
                 switch("Add and remove them as needed", "", toml("desktops", "dynamic", false)),
                 choice("Changing desktops", "The cube turns them like the sides of a box", &[("Slide", "slide"), ("Desktop cube", "cube")], later("desktops", "switch_style", "slide")),
+                choice("Desktops in the overview", "Where they stand while every window is shown", &[("Down the side", "side"), ("Along the top", "top")], later("desktops", "overview_strip", "side")),
                 row("Names", "With commas between them", Kind::Names, toml("desktops", "names", Value::List(Vec::new()))),
             ],
         ),

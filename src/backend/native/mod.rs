@@ -116,6 +116,8 @@ pub enum Kind {
     Font,
     /// A picture file; `uri`: stored as `file://...`.
     Picture { uri: bool },
+    /// A folder, chosen or switched off (empty).
+    Folder,
     /// `#rrggbb`.
     Colour,
     /// Several names, written with commas between them.
@@ -344,7 +346,7 @@ mod tests {
                         Kind::Choice(o) => o.iter().any(|(_, v)| std::mem::discriminant(v) == std::mem::discriminant(&default)),
                         Kind::Number { min, max, scale, .. } => default.number().is_some_and(|n| (*min..=*max).contains(&(n / scale))),
                         Kind::Slider { min, max, .. } => default.number().is_some_and(|n| (*min..=*max).contains(&n)),
-                        Kind::Text | Kind::Font | Kind::Picture { .. } => default.text().is_some(),
+                        Kind::Text | Kind::Font | Kind::Picture { .. } | Kind::Folder => default.text().is_some(),
                         Kind::Colour => default.text().is_some_and(|t| t.len() == 7 && t.starts_with('#')),
                         Kind::Names => matches!(default, Value::List(_)),
                     };
@@ -414,6 +416,7 @@ mod tests {
             Kind::Text => vec!["it's a \"test\"".into(), "".into()],
             Kind::Font => vec!["Sans Bold 11".into()],
             Kind::Picture { .. } => vec!["/tmp/a picture.png".into()],
+            Kind::Folder => vec!["/tmp/a folder".into(), "".into()],
             Kind::Colour => vec!["#1a2b3c".into()],
             Kind::Names => vec![Value::List(vec!["Work".into(), "My home".into()]), Value::List(vec![])],
         }

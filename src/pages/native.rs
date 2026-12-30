@@ -221,6 +221,7 @@ fn build_row(r: Row, value: Value) -> gtk4::Widget {
         Kind::Text => entry_row(r, value).upcast(),
         Kind::Font => font_row(r, value).upcast(),
         Kind::Picture { uri } => picture_row(r, value, uri).upcast(),
+        Kind::Folder => folder_row(r, value).upcast(),
         Kind::Colour => colour_row(r, value).upcast(),
         Kind::Names => names_row(r, value).upcast(),
     }
@@ -502,6 +503,54 @@ fn picture_row(r: Row, value: Value, uri: bool) -> adw::ActionRow {
                 r.set_subtitle(&picture_name(&value));
             }
             saver.save(value);
+        });
+    });
+    row
+}
+
+/// A folder chosen with the file dialog; "Off" empties the setting again.
+fn folder_row(r: Row, value: Value) -> adw::ActionRow {
+    let shown = |v: &Value| v.text().filter(|t| !t.is_empty()).map_or_else(|| "Off".to_string(), str::to_string);
+    let row = adw::ActionRow::new();
+    dress(&row, &r);
+    let note = r.note.clone();
+    let say = move |row: &adw::ActionRow, folder: &str| {
+        let parts = [note.as_str(), folder];
+        row.set_subtitle(&parts.iter().filter(|p| !p.is_empty()).cloned().collect::<Vec<_>>().join(" · "));
+    };
+    say(&row, &shown(&value));
+    let off = gtk4::Button::with_label("Off");
+    off.set_valign(gtk4::Align::Center);
+    row.add_suffix(&off);
+    let choose = gtk4::Button::with_label("Choose…");
+    choose.set_valign(gtk4::Align::Center);
+    row.add_suffix(&choose);
+    row.set_activatable_widget(Some(&choose));
+    let weak = row.downgrade();
+    let (on_save, on_off, on_choose) = (say.clone(), say.clone(), say);
+    let saver = Saver::new(r.place, value, move |text| {
+        if let (Some(r), Some(t)) = (weak.upgrade(), text) {
+            on_save(&r, t);
+        }
+    });
+    let (weak, save) = (row.downgrade(), saver.clone());
+    off.connect_clicked(move |_| {
+        if let Some(r) = weak.upgrade() {
+            on_off(&r, "Off");
+        }
+        save.save(Value::Text(String::new()));
+    });
+    let weak = row.downgrade();
+    choose.connect_clicked(move |b| {
+        let dialog = gtk4::FileDialog::builder().title("Choose a folder of pictures").build();
+        let window = b.root().and_downcast::<gtk4::Window>();
+        let (saver, weak, say) = (saver.clone(), weak.clone(), on_choose.clone());
+        dialog.select_folder(window.as_ref(), gtk4::gio::Cancellable::NONE, move |res| {
+            let Some(folder) = res.ok().and_then(|f| f.path()).map(|p| p.to_string_lossy().to_string()) else { return };
+            if let Some(r) = weak.upgrade() {
+                say(&r, &folder);
+            }
+            saver.save(Value::Text(folder));
         });
     });
     row

@@ -470,6 +470,7 @@ fn personalization() -> Vec<Section> {
                 switch("Recommended", "", shell("launcher", "recommended", true)),
                 switch("Programs used often come first", "Off: nothing is counted", shell("launcher", "rank_by_use", true)),
                 switch("Emoji in search", "Typing a name such as rocket offers the emoji; press it to copy", shell("launcher", "emoji", true)),
+                switch("End programs from search", "Type kill and a name; Enter asks that program to close", shell("launcher", "end_programs", true)),
                 choice(
                     "Search the web",
                     "Offered when nothing on this computer matches; nothing is sent until you press it",

@@ -29,6 +29,7 @@ struct Places {
     choices: PathBuf,
     autostart: PathBuf,
     status: PathBuf,
+    keyboard: PathBuf,
     installed: PathBuf,
     apis: Vec<PathBuf>,
 }
@@ -42,6 +43,7 @@ impl Places {
         Self {
             choices: config.join("zohara/extensions.json"),
             autostart: config.join("autostart/zohara-extensions.desktop"),
+            keyboard: runtime.join(format!("zohara-keyboard-theme-{}", std::env::var("WAYLAND_DISPLAY").unwrap_or_default())),
             status: runtime.join("zohara-extensions/status.json"),
             installed: "/usr/share/zohara/extensions".into(),
             // the administrator's own takes the place of the system's, as in the program itself
@@ -102,6 +104,29 @@ pub struct Now {
     pub enabled: bool,
     pub permissions: Vec<Permission>,
     pub extensions: Vec<Extension>,
+    pub keyboard: Keyboard,
+}
+
+/// What the on-screen keyboard of Zohara's own desktop says about its theme.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Keyboard {
+    /// This is another desktop, which has another keyboard.
+    Elsewhere,
+    /// It says nothing: the desktop that runs is from before the themes, or before this file.
+    Silent,
+    /// The id of the theme it has on; none is its normal look.
+    Has(Option<String>),
+}
+
+fn keyboard(desktop: &str, said: Option<String>) -> Keyboard {
+    if !desktop.split(':').any(|d| d.eq_ignore_ascii_case("zohara")) {
+        return Keyboard::Elsewhere;
+    }
+    match said.as_deref().map(str::trim) {
+        None | Some("") => Keyboard::Silent,
+        Some("normal") => Keyboard::Has(None),
+        Some(id) => Keyboard::Has(Some(id.into())),
+    }
 }
 
 impl Now {
@@ -232,7 +257,8 @@ fn now_at(p: &Places) -> Now {
         })
         .collect();
     extensions.sort_by_key(|e| e.name.to_lowercase());
-    Now { enabled: choices["enabled"] == json!(true), permissions, extensions }
+    let keyboard = keyboard(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(), std::fs::read_to_string(&p.keyboard).ok());
+    Now { enabled: choices["enabled"] == json!(true), permissions, extensions, keyboard }
 }
 
 pub fn now() -> Now {
@@ -373,6 +399,7 @@ mod tests {
         let p = Places {
             choices: root.join("config/extensions.json"),
             autostart: root.join("autostart/zohara-extensions.desktop"),
+            keyboard: root.join("run/keyboard"),
             status: root.join("run/status.json"),
             installed: root.join("installed"),
             apis: vec![root.join("etc.json"), root.join("api.json")],
@@ -435,6 +462,16 @@ mod tests {
             read_json(&p.choices).unwrap(),
             json!({"format": 1, "enabled": false, "later": {"a": 1}, "extensions": {TOUCH: {"on": true, "allow": ["sound"], "later": 2}}})
         );
+    }
+
+    #[test]
+    fn what_the_keyboard_says() {
+        let said = |text: &str| Some(text.to_string());
+        assert_eq!(keyboard("KDE", said("normal")), Keyboard::Elsewhere);
+        assert_eq!(keyboard("", None), Keyboard::Elsewhere);
+        assert_eq!(keyboard("Zohara", None), Keyboard::Silent);
+        assert_eq!(keyboard("Zohara", said("normal\n")), Keyboard::Has(None));
+        assert_eq!(keyboard("Zohara", said("a.b\n")), Keyboard::Has(Some("a.b".into())));
     }
 
     #[test]

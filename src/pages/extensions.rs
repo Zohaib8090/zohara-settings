@@ -1,7 +1,7 @@
 //! Apps > Extensions: the main switch and the installed extensions. Privacy & security > Extension permissions: every permission there is, and
 //! which extensions have it. Both show the same file (`backend::extensions`) and follow each other.
 
-use crate::backend::extensions::{self as ext, Extension, Now, Permission, Sample};
+use crate::backend::extensions::{self as ext, Extension, Keyboard, Now, Permission, Sample};
 use crate::backend::worker::in_background;
 use adw::prelude::*;
 use libadwaita as adw;
@@ -251,6 +251,16 @@ fn theme_row(title: &str, subtitle: &str, on: bool, group: Option<&gtk4::CheckBu
     (row, check)
 }
 
+/// What stands above the looks: whether the keyboard has the chosen one on, and what to do when it does not.
+fn about_keyboard(chosen: Option<&str>, keyboard: &Keyboard) -> &'static str {
+    match (chosen, keyboard) {
+        (_, Keyboard::Elsewhere) => "For the on-screen keyboard of Zohara's own desktop. You are in another desktop now, and its keyboard does not change",
+        (Some(_), Keyboard::Silent) => "Choose how the on-screen keyboard looks. If it does not change, sign out and back in once: the desktop was updated and still runs the version from before",
+        (Some(id), Keyboard::Has(Some(on))) if id == on => "The on-screen keyboard has your choice on",
+        _ => "Choose how the on-screen keyboard looks. It changes at once",
+    }
+}
+
 fn theme_rows(now: &Now, look: &Rc<dyn Fn()>) -> Vec<adw::ActionRow> {
     let in_use = now.theme().map(|e| e.id.as_str());
     let choose = |id: Option<String>| {
@@ -310,7 +320,6 @@ pub fn open(parent: &gtk4::Widget) {
     page.add(&list);
     let keyboard = adw::PreferencesGroup::new();
     keyboard.set_title("Keyboard theme");
-    keyboard.set_description(Some("How the on-screen keyboard of Zohara's own desktop looks. Other desktops have a keyboard of their own"));
     page.add(&keyboard);
 
     let main_row: Rc<RefCell<Option<adw::SwitchRow>>> = Rc::default();
@@ -374,6 +383,7 @@ pub fn open(parent: &gtk4::Widget) {
                 keyboard.remove(&old);
             }
             keyboard.set_visible(now.enabled && now.themes().next().is_some());
+            keyboard.set_description(Some(about_keyboard(now.theme().map(|e| e.id.as_str()), &now.keyboard)));
             for row in theme_rows(now, &look) {
                 keyboard.add(&row);
                 themes.borrow_mut().push(row);
@@ -462,6 +472,16 @@ pub fn permissions_group() -> adw::PreferencesGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whether_the_keyboard_has_it_on() {
+        let has = |id: &str| Keyboard::Has(Some(id.into()));
+        assert!(about_keyboard(Some("a.b"), &has("a.b")).contains("your choice on"));
+        assert!(about_keyboard(Some("a.b"), &has("a.c")).contains("changes at once"));
+        assert!(about_keyboard(Some("a.b"), &Keyboard::Silent).contains("sign out"));
+        assert!(!about_keyboard(None, &Keyboard::Silent).contains("sign out"));
+        assert!(about_keyboard(None, &Keyboard::Elsewhere).contains("another desktop"));
+    }
 
     #[test]
     fn what_a_row_says() {

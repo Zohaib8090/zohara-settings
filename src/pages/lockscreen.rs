@@ -30,6 +30,8 @@ const RC: &str = "kscreenlockerrc";
 /// folder, so a picture is copied to a world-readable place first. This page keeps the two in step.
 const LOGIN_DIR: &str = "/usr/share/zohara/login";
 const LOGIN_THEME_CONF: &str = "/usr/share/sddm/themes/breeze/theme.conf.user";
+/// Zohara's own sign-in screen (it comes with the Zohara desktop): written too where it is installed.
+const ZOHARA_THEME_CONF: &str = "/usr/share/sddm/themes/zohara/theme.conf.user";
 
 /// The extension of a picture the sign-in screen can use, lower-case; `None` for anything else.
 pub fn login_ext(path: &str) -> Option<&'static str> {
@@ -43,10 +45,10 @@ pub fn login_ext(path: &str) -> Option<&'static str> {
 
 /// Shell text (run as root) that edits only the `type`, `background` and `color` lines of the theme file, keeping the rest
 /// (clock, logo, fonts). `@SET@` is the lines to add under [General].
-const EDIT_THEME: &str = r#"f=@CONF@; mkdir -p "$(dirname "$f")"; touch "$f"; sed -i -e '/^background=/d' -e '/^type=/d' -e '/^color=/d' "$f"; grep -q '^\[General\]' "$f" || echo '[General]' >> "$f"; @SET@"#;
+const EDIT_THEME: &str = r#"for f in @CONF@ @OWN@; do [ "$f" = @CONF@ ] || [ -d "${f%/*}" ] || continue; mkdir -p "${f%/*}"; touch "$f"; sed -i -e '/^background=/d' -e '/^type=/d' -e '/^color=/d' "$f"; grep -q '^\[General\]' "$f" || echo '[General]' >> "$f"; @SET@; done"#;
 
 fn edit_theme(set_lines: &str) -> String {
-    EDIT_THEME.replace("@CONF@", LOGIN_THEME_CONF).replace("@SET@", set_lines)
+    EDIT_THEME.replace("@CONF@", LOGIN_THEME_CONF).replace("@OWN@", ZOHARA_THEME_CONF).replace("@SET@", set_lines)
 }
 
 /// Script (run as root, the picture path is `$1`): copy the picture and point the sign-in screen at it.
@@ -73,7 +75,9 @@ pub fn hex_colour(rgb: &str) -> Option<String> {
 }
 
 fn theme_value(key: &str) -> Option<String> {
-    let t = std::fs::read_to_string(LOGIN_THEME_CONF).ok()?;
+    // the screen that is shown: Zohara's where it is installed
+    let conf = if std::path::Path::new(ZOHARA_THEME_CONF).parent().is_some_and(|d| d.is_dir()) { ZOHARA_THEME_CONF } else { LOGIN_THEME_CONF };
+    let t = std::fs::read_to_string(conf).ok()?;
     t.lines().find_map(|l| l.trim().strip_prefix(&format!("{key}=")).map(str::to_string))
 }
 
@@ -484,7 +488,7 @@ mod tests {
     fn the_sign_in_scripts_edit_only_their_lines_and_never_overwrite_the_theme_file() {
         for s in [login_picture_script("png"), login_colour_script(), login_default_script()] {
             assert!(s.contains("sed -i -e '/^background=/d' -e '/^type=/d' -e '/^color=/d'"), "{s}");
-            assert!(s.contains(LOGIN_THEME_CONF) && !s.contains(" > \"$f\""), "{s}");
+            assert!(s.contains(LOGIN_THEME_CONF) && s.contains(ZOHARA_THEME_CONF) && !s.contains(" > \"$f\""), "{s}");
         }
         assert!(login_picture_script("png").contains("install -m 644 \"$1\" /usr/share/zohara/login/background.png"));
         assert!(login_picture_script("jpg").contains("type=image"));

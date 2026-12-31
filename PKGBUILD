@@ -40,6 +40,8 @@ depends=(
   'wine-gecko'     # Wine's own web view for old installers, for the same reason
   'cabextract'     # winetricks unpacks Microsoft downloads with it
   'libinput-tools' # the Mouse page's "Which one am I using?" listens to input devices with `libinput debug-events`
+  # voice typing on every install, not only those from an ISO that carried it (it brings the model and ydotool)
+  'zohara-voice'
 )
 makedepends=(
   'rust'

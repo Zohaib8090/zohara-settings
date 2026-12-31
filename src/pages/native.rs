@@ -563,7 +563,12 @@ fn folder_row(r: Row, value: Value) -> adw::ActionRow {
 pub fn personalization(desktop: Desktop, own: &[gtk4::Widget]) -> gtk4::Widget {
     let (scroll, root) = shell("Personalization");
     let here = adw::PreferencesGroup::new();
-    let row = text_row(&format!("You are using {}", desktop.title()), "Everything on this page changes that desktop");
+    let words = if desktop == Desktop::Zohara && updated_underneath() {
+        "The desktop was updated and the old one still runs. Sign out and back in, or new choices do nothing"
+    } else {
+        "Everything on this page changes that desktop"
+    };
+    let row = text_row(&format!("You are using {}", desktop.title()), words);
     row.add_prefix(&gtk4::Image::from_icon_name("video-display-symbolic"));
     here.add(&row);
     for w in own {
@@ -1031,5 +1036,27 @@ mod tests {
         assert_eq!(chord_of(Key::L, M::SUPER_MASK | M::SHIFT_MASK).unwrap().to_plus(), "Super+Shift+l");
         assert_eq!(chord_of(Key::ISO_Left_Tab, M::ALT_MASK | M::SHIFT_MASK).unwrap().to_gtk(), "<Alt><Shift>Tab");
         assert_eq!(chord_of(Key::Super_L, M::empty()), None);
+    }
+}
+
+/// Whether a program of the Zohara desktop that is running was replaced by an update since it started.
+fn updated_underneath() -> bool {
+    std::fs::read_dir("/proc").is_ok_and(|all| {
+        all.flatten().any(|p| std::fs::read_link(p.path().join("exe")).is_ok_and(|exe| replaced(&exe.to_string_lossy())))
+    })
+}
+
+/// What `/proc/<pid>/exe` says of a program of ours whose file is gone.
+fn replaced(exe: &str) -> bool {
+    ["/usr/bin/zohara-shell (deleted)", "/usr/bin/zohara-session (deleted)"].contains(&exe)
+}
+
+#[cfg(test)]
+mod stale_tests {
+    #[test]
+    fn only_a_replaced_desktop_program_counts() {
+        assert!(super::replaced("/usr/bin/zohara-shell (deleted)"));
+        assert!(!super::replaced("/usr/bin/zohara-shell"));
+        assert!(!super::replaced("/usr/bin/other (deleted)"));
     }
 }

@@ -706,6 +706,23 @@ fn build_ui(app: &adw::Application) {
     // "background" classes GTK puts on the window itself, which are what give it its rounded corners and its shadow.
     window.add_css_class("win11-window");
 
+    // Ctrl+F or Ctrl+/ from anywhere in the window goes to "Find a setting".
+    {
+        let entry = search_entry.clone();
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let wanted = matches!(key, gtk4::gdk::Key::f | gtk4::gdk::Key::F | gtk4::gdk::Key::slash);
+            if !wanted || !state.contains(gtk4::gdk::ModifierType::CONTROL_MASK) {
+                return glib::Propagation::Proceed;
+            }
+            entry.grab_focus();
+            entry.select_region(0, -1);
+            glib::Propagation::Stop
+        });
+        window.add_controller(keys);
+    }
+
     // Lets any page open another one: `pages::goto(widget, "Mouse")`.
     // idx is PAGES's own index, which no longer lines up with the sidebar
     // ListBox's row positions now that hidden pages don't get a row at all

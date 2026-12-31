@@ -293,6 +293,18 @@ pub fn with_value(text: &str, place: &Place, value: &Value) -> Result<String, St
             if !other.is_empty() && (kept.is_none() || toml_file::read(text, path, other).is_none()) {
                 changes.push(Change::new(&table, other, kept.map(|_| &usual)));
             }
+            // the middle menu is the Windows 11 way, where the Start button is in the middle too; the corner has both
+            // at the start. The switch for the bar can still be set by itself afterwards.
+            if (*path, *key) == ("launcher", "style") {
+                let middle = match value.text() {
+                    Some("centred") => Some(Value::Bool(true)),
+                    Some("grid") => Some(Value::Bool(false)),
+                    _ => None,
+                };
+                if let Some(middle) = middle {
+                    changes.push(Change::new(&["taskbar"], "centred", Some(&middle)));
+                }
+            }
             toml_file::edit(text, &changes)
         }
         Place::Part { part, key, .. } => toml_file::edit_part(text, part, key, kept),

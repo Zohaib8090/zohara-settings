@@ -589,10 +589,12 @@ pub fn run() -> i32 {
             };
 
             let server = conn.object_server();
+            // the Zohara desktop's taskbar has its own microphone and camera signs: a second pair beside them says nothing new
+            let own_signs = crate::backend::desktop_env::current() == Some(crate::backend::desktop_env::Desktop::Zohara);
             let loc_apps: Vec<String> = Vec::new();
             let sets: [(&Device, &[String], bool); 3] = [
-                (&DEVICES[0], now.microphone.as_slice(), cfg.microphone && !now.microphone.is_empty()),
-                (&DEVICES[1], now.camera.as_slice(), cfg.camera && !now.camera.is_empty()),
+                (&DEVICES[0], now.microphone.as_slice(), !own_signs && cfg.microphone && !now.microphone.is_empty()),
+                (&DEVICES[1], now.camera.as_slice(), !own_signs && cfg.camera && !now.camera.is_empty()),
                 (&DEVICES[2], loc_apps.as_slice(), cfg.location && now.location),
             ];
             for (d, apps, active) in sets {

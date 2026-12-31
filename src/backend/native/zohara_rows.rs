@@ -428,6 +428,8 @@ fn personalization() -> Vec<Section> {
                 ),
                 switch("Icons on the buttons", "Off: the words only", shell("taskbar", "icons", true)),
                 switch("Start button and apps in the middle", "As in Windows 11", shell("taskbar", "centred", false)),
+                switch("Desktop view button", "Shows every desktop and its windows", shell("taskbar", "task_view", true)),
+                switch("Desktop numbers", "The 1, 2, 3 buttons", shell("taskbar", "desktop_numbers", true)),
                 choice("Click on the window in use", "", &[("Minimize it", "minimise"), ("Nothing", "keep")], shell("taskbar", "active_click", "minimise")),
                 choice(
                     "Middle click on a button",

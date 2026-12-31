@@ -96,7 +96,18 @@ pub fn look(shell: &str, compositor: &str) -> Look {
         short: text(shell, "bar", "length", "fill") == "fit",
         align: text(shell, "bar", "align", "center"),
         hidden: text(shell, "bar", "visibility", "always") == "auto-hide",
-        parts: toml_file::bars(shell).into_iter().next().map(|(_, p)| p).unwrap_or_else(|| ["launcher-button", "tasks", "spacer", "clock"].map(String::from).to_vec()),
+        parts: toml_file::bars(shell).into_iter().next().map(|(_, p)| p).unwrap_or_else(|| ["launcher-button", "tasks", "spacer", "clock"].map(String::from).to_vec())
+            .into_iter()
+            // switched off in Taskbar and clock
+            .filter(|p| {
+                let key = match p.as_str() {
+                    "task-view" => "task_view",
+                    "workspaces" => "desktop_numbers",
+                    _ => return true,
+                };
+                !matches!(toml_file::read(shell, "taskbar", key), Some(Value::Bool(false)))
+            })
+            .collect(),
         words: text(shell, "taskbar", "labels", "title") != "none",
         icons: !matches!(toml_file::read(shell, "taskbar", "icons"), Some(Value::Bool(false))),
         centred: yes(shell, "taskbar", "centred"),

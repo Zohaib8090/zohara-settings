@@ -228,7 +228,11 @@ fn main() -> glib::ExitCode {
             .and_then(|i| args.get(i + 1))
             .map(|p| p.to_string_lossy().into_owned());
         match app.active_window() {
-            Some(window) => {
+            Some(mut window) => {
+                // a window over the main one can be the active one, and only the main one knows the pages
+                while let Some(under) = window.transient_for() {
+                    window = under;
+                }
                 window.present();
                 if let Some(page) = page {
                     let _ = gtk4::prelude::WidgetExt::activate_action(&window, "win.goto", Some(&page.to_variant()));
@@ -715,6 +719,9 @@ fn build_ui(app: &adw::Application) {
     let goto = gtk4::gio::SimpleAction::new("goto", Some(glib::VariantTy::STRING));
     goto.connect_activate(move |_, param| {
         let Some(label) = param.and_then(|p| p.get::<String>()) else { return };
+        // the list of extensions is a window over Apps
+        let extension = pages::extensions::page_of(&label).map(|id| id.map(String::from));
+        let label = if extension.is_some() { "Apps".to_string() } else { label };
         let Some(idx) = PAGES.iter().position(|p| p.label == label) else { return };
 
         let mut found_row = None;
@@ -736,6 +743,9 @@ fn build_ui(app: &adw::Application) {
             // Hidden page: no sidebar row to activate, switch directly.
             show_for_goto(idx);
             nav_for_goto.unselect_all();
+        }
+        if let Some(id) = extension {
+            pages::extensions::open_at(nav_for_goto.upcast_ref(), id.as_deref());
         }
     });
     window.add_action(&goto);

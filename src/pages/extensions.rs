@@ -94,6 +94,7 @@ fn main_subtitle(on: bool, installed: bool) -> &'static str {
 fn state(e: &Extension) -> String {
     match (&e.problem, e.on, e.running) {
         (Some(why), true, false) => format!("Not running. {why}"),
+        (_, true, true) if !e.undecided.is_empty() && !e.allowed.is_empty() => "Running. Since an update it asks for more, which it doesn't have yet".into(),
         (_, true, true) if e.allowed.is_empty() => "Running, but it may do nothing yet: allow something below".into(),
         (_, true, true) => "Running".into(),
         (_, true, false) => "Starting…".into(),
@@ -106,12 +107,25 @@ fn titles<'a>(ids: impl IntoIterator<Item = &'a String>, all: &'a [Permission]) 
     ids.into_iter().filter_map(|id| all.iter().find(|p| p.id == *id)).collect()
 }
 
-/// Turning an extension on that asks for more than it has: what it wants, in words, before it runs.
-fn ask(row: &adw::ExpanderRow, e: &Extension, permissions: &[Permission], answered: impl Fn(Option<bool>) + 'static) {
-    let missing: Vec<String> = e.asks.difference(&e.allowed).cloned().collect();
-    let words: Vec<String> = titles(&missing, permissions).iter().map(|p| format!("{}\n{}.", p.title, p.explain)).collect();
-    let d = adw::AlertDialog::new(Some(&format!("What may {} do?", e.name)), Some(&format!("It asks for this:\n\n{}", words.join("\n\n"))));
-    d.add_responses(&[("cancel", "Cancel"), ("without", "Turn on without"), ("allow", "Allow")]);
+/// What a permission means for this extension.
+fn explain(p: &Permission, e: &Extension) -> String {
+    match p.id.as_str() {
+        "network" if !e.hosts.is_empty() => format!("{}. The servers: {}", p.explain, e.hosts.join(", ")),
+        _ => p.explain.clone(),
+    }
+}
+
+/// What nobody has decided about yet, in words, before it runs. The Store asks when it installs, so this is for an extension that came another
+/// way, and for an update that asks for more: `is_new`.
+fn ask(row: &adw::ExpanderRow, e: &Extension, permissions: &[Permission], is_new: bool, answered: impl Fn(Option<bool>) + 'static) {
+    let words: Vec<String> = titles(&e.undecided, permissions).iter().map(|p| format!("{}\n{}.", p.title, explain(p, e))).collect();
+    let (title, first, without) = if is_new {
+        (format!("{} asks for more", e.name), "Since an update it would also like this. It has not had it so far:", "Don't allow")
+    } else {
+        (format!("What may {} do?", e.name), "It asks for this:", "Turn on without")
+    };
+    let d = adw::AlertDialog::new(Some(&title), Some(&format!("{first}\n\n{}", words.join("\n\n"))));
+    d.add_responses(&[("cancel", "Cancel"), ("without", without), ("allow", "Allow")]);
     d.set_response_appearance("allow", adw::ResponseAppearance::Suggested);
     // buttons side by side: what it asks for is long, and has to be read without scrolling
     d.set_prefer_wide_layout(true);
@@ -145,7 +159,7 @@ fn extension_row(e: &Extension, permissions: &[Permission], look: &Rc<dyn Fn()>)
             let on = main.is_active();
             let go = {
                 let (main, id, reverting, look) = (main.clone(), e.id.clone(), reverting.clone(), look.clone());
-                let missing: Vec<String> = e.asks.difference(&e.allowed).cloned().collect();
+                let missing = e.undecided.clone();
                 move |allow: Option<bool>| {
                     let back = {
                         let (main, reverting) = (main.clone(), reverting.clone());
@@ -159,8 +173,8 @@ fn extension_row(e: &Extension, permissions: &[Permission], look: &Rc<dyn Fn()>)
                     let (id, missing, look, from) = (id.clone(), missing.clone(), look.clone(), main.clone());
                     in_background(
                         move || {
-                            if allow {
-                                ext::set_allowed(&id, &missing, true)?;
+                            if on && !missing.is_empty() {
+                                ext::set_allowed(&id, &missing, allow)?;
                             }
                             ext::set_on(&id, on)
                         },
@@ -174,17 +188,42 @@ fn extension_row(e: &Extension, permissions: &[Permission], look: &Rc<dyn Fn()>)
                     );
                 }
             };
-            if on && !e.asks.is_subset(&e.allowed) {
-                ask(&row, &e, &permissions, go);
+            if on && !e.undecided.is_empty() {
+                ask(&row, &e, &permissions, !e.allowed.is_empty(), go);
             } else {
                 go(Some(false));
             }
         });
     }
+    if e.on && !e.undecided.is_empty() {
+        let new = adw::ActionRow::new();
+        new.set_title("It asks for more");
+        let wants: Vec<&str> = titles(&e.undecided, permissions).iter().map(|p| p.title.as_str()).collect();
+        new.set_subtitle(&plain(&wants.join(", ")));
+        let look_at = gtk4::Button::with_label("Decide");
+        look_at.set_valign(gtk4::Align::Center);
+        let (from, e, permissions, look) = (row.clone(), e.clone(), permissions.to_vec(), look.clone());
+        look_at.connect_clicked(move |_| {
+            let (id, wants, look, over) = (e.id.clone(), e.undecided.clone(), look.clone(), from.clone());
+            ask(&from, &e, &permissions, true, move |allow| {
+                let Some(allow) = allow else { return };
+                let (id, wants, look, over) = (id.clone(), wants.clone(), look.clone(), over.clone());
+                in_background(
+                    move || ext::set_allowed(&id, &wants, allow),
+                    move |result| match result {
+                        Ok(()) => look(),
+                        Err(e) => message(&over, "Not changed", &e),
+                    },
+                );
+            });
+        });
+        new.add_suffix(&look_at);
+        row.add_row(&new);
+    }
     for p in titles(&e.asks, permissions) {
         let one = adw::SwitchRow::new();
         one.set_title(&plain(&p.title));
-        one.set_subtitle(&plain(&p.explain));
+        one.set_subtitle(&plain(&explain(p, e)));
         let (id, permission) = (e.id.clone(), p.id.clone());
         switch(&one, e.allowed.contains(&p.id), move |on| ext::set_allowed(&id, std::slice::from_ref(&permission), on));
         row.add_row(&one);
@@ -283,6 +322,19 @@ fn theme_rows(now: &Now, look: &Rc<dyn Fn()>) -> Vec<adw::ActionRow> {
     rows
 }
 
+const WINDOW: &str = "zohara-extensions";
+
+/// Scrolls to a row and marks it for a moment, once the window has its size.
+fn bring_into_view(row: &impl IsA<gtk4::Widget>) {
+    let row = row.as_ref().downgrade();
+    glib::timeout_add_local_once(Duration::from_millis(250), move || {
+        let Some(row) = row.upgrade() else { return };
+        row.grab_focus();
+        row.add_css_class("extension-wanted");
+        glib::timeout_add_local_once(Duration::from_millis(2500), move || row.remove_css_class("extension-wanted"));
+    });
+}
+
 fn store_row(title: &str, subtitle: &str) -> adw::ActionRow {
     let row = adw::ActionRow::new();
     row.set_title(title);
@@ -296,7 +348,27 @@ fn store_row(title: &str, subtitle: &str) -> adw::ActionRow {
 
 /// The window with the switch and the list.
 pub fn open(parent: &gtk4::Widget) {
-    let win = adw::Window::builder().default_width(640).default_height(560).title("Extensions").build();
+    open_at(parent, None);
+}
+
+/// `--page Extensions` or `--page Extensions/os.zohara.touch-controls`: the Store sends people here after an installation.
+pub fn page_of(label: &str) -> Option<Option<&str>> {
+    match label.strip_prefix("Extensions")? {
+        "" => Some(None),
+        rest => rest.strip_prefix('/').map(Some),
+    }
+}
+
+/// The same, with one extension or keyboard theme in view. While the main switch is off that one is not in the list yet: the switch says so.
+pub fn open_at(parent: &gtk4::Widget, wanted: Option<&str>) {
+    // one is enough, and what it shows moves on to the one asked for now
+    for old in gtk4::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<adw::Window>().ok()) {
+        if old.widget_name() == WINDOW {
+            old.close();
+        }
+    }
+    let wanted = Rc::new(RefCell::new(wanted.map(String::from)));
+    let win = adw::Window::builder().default_width(640).default_height(560).title("Extensions").name(WINDOW).build();
     if let Some(p) = parent.root().and_downcast::<gtk4::Window>() {
         win.set_transient_for(Some(&p));
         win.set_modal(true);
@@ -318,7 +390,7 @@ pub fn open(parent: &gtk4::Widget) {
     let themes: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::default();
     let look: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
     let show = {
-        let (top, list, keyboard, look) = (top.clone(), list.clone(), keyboard.clone(), look.clone());
+        let (top, list, keyboard, look, wanted) = (top.clone(), list.clone(), keyboard.clone(), look.clone(), wanted.clone());
         move |now: &Now| {
             let main = adw::SwitchRow::new();
             main.set_title("Zohara Extensions");
@@ -335,6 +407,11 @@ pub fn open(parent: &gtk4::Widget) {
                 top.remove(&old);
             }
             top.add(&main);
+            let first = wanted.borrow().as_ref().and_then(|id| now.extensions.iter().find(|e| e.id == *id)).filter(|_| !now.enabled);
+            if let Some(e) = first {
+                main.set_subtitle(&plain(&format!("Off. Turn this on first, and then {} below", e.name)));
+                main.grab_focus();
+            }
 
             // rows are made anew; one that was open stays open
             let mut open = Vec::new();
@@ -358,8 +435,13 @@ pub fn open(parent: &gtk4::Widget) {
             };
             for e in now.programs() {
                 let row = extension_row(e, &now.permissions, &look);
-                row.set_expanded(open.contains(&row.title()));
+                let is_wanted = now.enabled && wanted.borrow().as_ref() == Some(&e.id);
+                row.set_expanded(is_wanted || open.contains(&row.title()));
                 list.add(&row);
+                if is_wanted {
+                    wanted.take();
+                    bring_into_view(&row);
+                }
                 rows.borrow_mut().push(row.upcast());
             }
             let more = if now.extensions.is_empty() {
@@ -374,8 +456,14 @@ pub fn open(parent: &gtk4::Widget) {
                 keyboard.remove(&old);
             }
             keyboard.set_visible(now.enabled && now.themes().next().is_some());
-            for row in theme_rows(now, &look) {
+            let in_view = now.themes().position(|e| now.enabled && wanted.borrow().as_ref() == Some(&e.id));
+            for (i, row) in theme_rows(now, &look).into_iter().enumerate() {
                 keyboard.add(&row);
+                // the first row is the normal look
+                if in_view.is_some_and(|at| at + 1 == i) {
+                    wanted.take();
+                    bring_into_view(&row);
+                }
                 themes.borrow_mut().push(row);
             }
         }
@@ -566,9 +654,35 @@ mod tests {
         dialog.emit_by_name_with_details::<()>("response", glib::Quark::from_str("allow"), &[&"allow"]);
         dialog.force_close();
         run_for(2500);
-        assert_eq!(choices()["extensions"]["os.zohara.touch-controls"], serde_json::json!({"on": true, "allow": ["keys", "overlay"]}));
+        assert_eq!(choices()["extensions"]["os.zohara.touch-controls"], serde_json::json!({"on": true, "allow": ["keys", "overlay"], "asked": ["keys", "overlay"]}));
         touch().set_expanded(true);
         picture("4-allowed");
+
+        // an update that asks for more: it goes on without, until somebody decides
+        let file = "/usr/share/zohara/extensions/os.zohara.touch-controls/extension.json";
+        let more = std::fs::read_to_string(file).unwrap().replace(r#""keys": 1 }"#, r#""keys": 1, "network": 1 }, "hosts": ["example.org"]"#);
+        std::fs::write(file, more).unwrap();
+        run_for(2500);
+        touch().set_expanded(true);
+        assert!(touch().subtitle().contains("it asks for more"), "{}", touch().subtitle());
+        picture("4c-update-asks-for-more");
+        let decide = all::<gtk4::Button>(&touch()).into_iter().find(|b| b.label().as_deref() == Some("Decide")).unwrap();
+        decide.emit_clicked();
+        run_for(700);
+        let dialog = win.visible_dialog().and_downcast::<adw::AlertDialog>().expect("a question");
+        assert!(dialog.body().contains("example.org") && !dialog.body().contains("Press keys"), "only what is new: {}", dialog.body());
+        picture("4d-question-about-more");
+        dialog.emit_by_name_with_details::<()>("response", glib::Quark::from_str("without"), &[&"without"]);
+        dialog.force_close();
+        run_for(2500);
+        assert_eq!(choices()["extensions"]["os.zohara.touch-controls"]["allow"], serde_json::json!(["keys", "overlay"]));
+        assert!(!touch().subtitle().contains("more"), "no is an answer too");
+        // what was decided is not asked again
+        all::<gtk4::Switch>(&touch())[0].set_active(false);
+        run_for(1500);
+        all::<gtk4::Switch>(&touch())[0].set_active(true);
+        run_for(1500);
+        assert!(win.visible_dialog().is_none() && choices()["extensions"]["os.zohara.touch-controls"]["on"] == true);
 
         // one look for the keyboard at a time, and the normal one again
         let check = |title: &str| all::<gtk4::CheckButton>(&row(title, &win)).remove(0);
@@ -612,5 +726,26 @@ mod tests {
         assert_eq!(choices()["extensions"]["os.zohara.touch-controls"]["on"], true, "what was chosen is kept for the next time");
         assert!(!row("Zohara Extensions", &win).downcast::<adw::SwitchRow>().unwrap().is_active());
         picture("6-off-again");
+
+        // where the Store leads after an installation, first with everything off
+        let find = || gtk4::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<adw::Window>().ok()).filter(|w| w.widget_name() == WINDOW && w.is_visible()).collect::<Vec<_>>();
+        assert_eq!(page_of("Extensions/os.zohara.keyboard-desk-keys"), Some(Some("os.zohara.keyboard-desk-keys")));
+        assert_eq!((page_of("Extensions"), page_of("Apps"), page_of("ExtensionsX")), (Some(None), None, None));
+        open_at(anchor.upcast_ref(), Some("os.zohara.keyboard-desk-keys"));
+        run_for(1200);
+        assert_eq!(find().len(), 1, "the one before is closed");
+        let win = find().remove(0);
+        let main = row("Zohara Extensions", &win).downcast::<adw::SwitchRow>().unwrap();
+        assert_eq!(main.subtitle().as_deref(), Some("Off. Turn this on first, and then Desk keys below"));
+        picture("7-from-the-store-all-off");
+        main.set_active(true);
+        run_for(1800);
+        assert!(row("Desk keys", &win).has_css_class("extension-wanted"));
+        picture("8-from-the-store-theme");
+        open_at(anchor.upcast_ref(), Some("os.zohara.touch-controls"));
+        run_for(1200);
+        let win = find().remove(0);
+        assert!(row("Touch controls", &win).downcast::<adw::ExpanderRow>().unwrap().is_expanded());
+        picture("9-from-the-store-extension");
     }
 }

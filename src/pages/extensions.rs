@@ -561,6 +561,8 @@ mod tests {
             on: false,
             asks: ["keys".to_string()].into(),
             allowed: Default::default(),
+            undecided: Vec::new(),
+            hosts: Vec::new(),
             running: false,
             problem: Some("It ended by itself".into()),
             theme: None,
@@ -572,6 +574,8 @@ mod tests {
         assert!(state(&e).contains("may do nothing yet"));
         e.allowed = e.asks.clone();
         assert_eq!(state(&e), "Running");
+        e.undecided = vec!["network".into()];
+        assert!(state(&e).contains("asks for more"));
     }
 
     /// Every widget below `root` of one kind.

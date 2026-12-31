@@ -3,7 +3,10 @@
 The extensions themselves, the program that runs them and the API are in the repository `zohara-extensions`. This app has the switches.
 
 - **Apps > Extensions**: the main switch, off by default, then each installed extension with its own switch and permissions.
-  Turning one on that asks for permissions says first what it wants.
+  The Store asks about the permissions before it installs, and writes `allow` and `asked` (everything it asked about) into the same file, so turning one on
+  here is not a second question. This page asks about what is not in `asked`: an extension that did not come through the Store's window, or an update that wants
+  more. Until that is decided the extension goes on with what it had, and its row says so, with a button to decide.
+- `zohara-settings --page Extensions/os.zohara.touch-controls` opens this page at one extension or keyboard theme; the Store uses it after an installation.
 - **Keyboard theme**, on the same page: looks for the on-screen keyboard of Zohara's own desktop, one at a time, and the normal one. A theme is an
   extension without a program, so there is nothing to allow. The choice is its `"on"` in the same file; choosing one turns the others off. The list is there
   once a theme is installed.

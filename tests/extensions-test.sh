@@ -35,7 +35,8 @@ keyboard_theme desk-keys 'Desk keys' '#25231f' '#4a463e' '#f3eee2' '#b4531f' '[5
 cat > /usr/share/zohara/extensions-api.json <<'JSON'
 { "format": 1, "apis": {
   "overlay": { "permission": { "title": "Show controls on the screen", "explain": "Draws buttons over your programs and hears touches on them. It cannot see anything else on the screen" }, "versions": {} },
-  "keys": { "permission": { "title": "Press keys", "explain": "Presses keys in the program you are using, while your finger is on one of its buttons. Allow this only for extensions you trust: with keys, commands can be typed too" }, "versions": {} } } }
+  "keys": { "permission": { "title": "Press keys", "explain": "Presses keys in the program you are using, while your finger is on one of its buttons. Allow this only for extensions you trust: with keys, commands can be typed too" }, "versions": {} },
+  "network": { "permission": { "title": "Use the internet", "explain": "Speaks with the servers that the extension names, and with no others. Whatever it knows, it can send to them" }, "versions": {} } } }
 JSON
 cat > /usr/bin/zohara-extensions <<'SH'
 #!/bin/sh

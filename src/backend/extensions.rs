@@ -69,6 +69,11 @@ pub struct Extension {
     pub asks: BTreeSet<String>,
     /// The ones it has.
     pub allowed: BTreeSet<String>,
+    /// The ones that nobody has decided about yet: not here, and not in the Store's window when it was installed. After an update that asks for
+    /// more, these are what is new. It goes on without them.
+    pub undecided: Vec<String>,
+    /// The servers it speaks with, if it uses the internet.
+    pub hosts: Vec<String>,
     pub running: bool,
     /// Why it is not running although it is on.
     pub problem: Option<String>,
@@ -132,6 +137,8 @@ struct Manifest {
     needs: BTreeMap<String, u32>,
     #[serde(default)]
     can_use: BTreeMap<String, u32>,
+    #[serde(default)]
+    hosts: Vec<String>,
     keyboard_theme: Option<String>,
 }
 
@@ -194,8 +201,17 @@ fn of<'a>(all: &'a mut Map<String, Value>, id: &str) -> &'a mut Map<String, Valu
     object(object(all, "extensions"), id)
 }
 
+fn names(list: &Value) -> BTreeSet<String> {
+    list.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect()
+}
+
 fn allowed(choice: &Value) -> BTreeSet<String> {
-    choice["allow"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect()
+    names(&choice["allow"])
+}
+
+/// What the person was asked about, whatever the answer. The Store writes `asked` when it installs, and this app when something is decided here.
+fn asked(choice: &Value) -> BTreeSet<String> {
+    names(&choice["asked"]).union(&allowed(choice)).cloned().collect()
 }
 
 fn now_at(p: &Places) -> Now {
@@ -216,11 +232,14 @@ fn now_at(p: &Places) -> Now {
                 return None;
             }
             let (choice, state) = (&choices["extensions"][&m.id], &status["extensions"][&m.id]);
+            let asks: BTreeSet<String> = m.needs.into_keys().chain(m.can_use.into_keys()).collect();
             Some(Extension {
                 // a name of a file in its folder; anything else has no sample to show
                 theme: m.keyboard_theme.map(|file| if file.contains('/') { Theme::default() } else { theme(&folder.join(file)) }),
                 on: choice["on"] == json!(true),
-                asks: m.needs.into_keys().chain(m.can_use.into_keys()).collect(),
+                undecided: asks.difference(&asked(choice)).cloned().collect(),
+                asks,
+                hosts: m.hosts,
                 allowed: allowed(choice),
                 running: state["running"] == json!(true),
                 problem: state["why"].as_str().map(String::from),
@@ -271,7 +290,10 @@ fn set_allowed_at(file: &Path, id: &str, permissions: &[String], allow: bool) ->
                 has.remove(p);
             }
         }
+        let mut decided = asked(&Value::Object(choice.clone()));
+        decided.extend(permissions.iter().cloned());
         choice.insert("allow".into(), json!(has));
+        choice.insert("asked".into(), json!(decided));
     })
 }
 
@@ -418,7 +440,7 @@ mod tests {
         set(&p, true);
         set_allowed_at(&p.choices, TOUCH, &["overlay".into(), "keys".into()], true).unwrap();
         // word for word the example in docs/ARCHITECTURE.md of zohara-extensions
-        assert_eq!(read_json(&p.choices).unwrap(), json!({"format": 1, "enabled": true, "extensions": {TOUCH: {"on": true, "allow": ["keys", "overlay"]}}}));
+        assert_eq!(read_json(&p.choices).unwrap(), json!({"format": 1, "enabled": true, "extensions": {TOUCH: {"on": true, "allow": ["keys", "overlay"], "asked": ["keys", "overlay"]}}}));
         assert!(std::fs::read_to_string(&p.autostart).unwrap().contains("Exec=/usr/bin/zohara-extensions run"));
     }
 
@@ -433,8 +455,29 @@ mod tests {
         turn_off(&p, Duration::ZERO).unwrap();
         assert_eq!(
             read_json(&p.choices).unwrap(),
-            json!({"format": 1, "enabled": false, "later": {"a": 1}, "extensions": {TOUCH: {"on": true, "allow": ["sound"], "later": 2}}})
+            json!({"format": 1, "enabled": false, "later": {"a": 1}, "extensions": {TOUCH: {"on": true, "allow": ["sound"], "asked": ["keys", "sound"], "later": 2}}})
         );
+    }
+
+    /// The Store asked before it installed; an update that wants more is another matter.
+    #[test]
+    fn only_what_was_never_asked_is_a_question() {
+        let p = places("asked");
+        let undecided = |p: &Places| now_at(p).extensions[0].undecided.join(" ");
+        assert_eq!(undecided(&p), "keys overlay");
+        // the Store's window, with one of them switched off there
+        write(&p.choices, r#"{"format":1,"enabled":true,"extensions":{"os.zohara.touch-controls":{"on":false,"allow":["overlay"],"asked":["keys","overlay"]}}}"#).unwrap();
+        assert_eq!(undecided(&p), "");
+        let file = p.installed.join(TOUCH).join("extension.json");
+        let more = std::fs::read_to_string(&file).unwrap().replace(r#""keys":1}"#, r#""keys":1,"network":1},"hosts":["example.org"]"#);
+        std::fs::write(&file, more).unwrap();
+        assert_eq!((undecided(&p), now_at(&p).extensions[0].hosts.join(" ")), ("network".into(), "example.org".into()));
+        assert!(!now_at(&p).extensions[0].allowed.contains("network"), "it does not have it until somebody says so");
+        set_allowed_at(&p.choices, TOUCH, &["network".into()], false).unwrap();
+        assert_eq!(undecided(&p), "", "no is an answer too");
+        // from before the Store asked: what it has was decided
+        write(&p.choices, r#"{"format":1,"enabled":true,"extensions":{"os.zohara.touch-controls":{"on":true,"allow":["keys","overlay"]}}}"#).unwrap();
+        assert_eq!(undecided(&p), "network");
     }
 
     #[test]

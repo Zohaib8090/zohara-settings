@@ -599,7 +599,7 @@ pub const AREAS: &str = "area-stack";
 
 /// An area of Personalization: its title (that of its section), its icon, what is in it, and what its drawing shows.
 const AREA_LIST: [(&str, &str, &str, Option<Focus>); 11] = [
-    ("Background", "preferences-desktop-wallpaper-symbolic", "Picture, colour and slideshow", Some(Focus::Desktop)),
+    ("Background", "preferences-desktop-wallpaper-symbolic", "Picture or video, colour and slideshow", Some(Focus::Desktop)),
     ("Look", "applications-graphics-symbolic", "Dark or light, accent colour, animations, shadows, pointer", Some(Focus::Window)),
     ("Bars", "view-continuous-symbolic", "Where the bars are and how large", Some(Focus::Bar)),
     (PARTS_TITLE, "view-grid-symbolic", "What stands on each bar", Some(Focus::Bar)),

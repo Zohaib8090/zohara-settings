@@ -480,6 +480,8 @@ fn picture_row(r: Row, value: Value, uri: bool) -> adw::ActionRow {
     choose.set_valign(gtk4::Align::Center);
     row.add_suffix(&choose);
     row.set_activatable_widget(Some(&choose));
+    // Zohara's own desktop plays a video as its wallpaper; the others take pictures only
+    let videos = matches!(r.place, Place::Toml { key: "wallpaper", .. });
     let weak = row.downgrade();
     let saver = Saver::new(r.place, value, move |text| {
         if let (Some(r), Some(t)) = (weak.upgrade(), text) {
@@ -489,8 +491,13 @@ fn picture_row(r: Row, value: Value, uri: bool) -> adw::ActionRow {
     let weak = row.downgrade();
     choose.connect_clicked(move |b| {
         let filter = gtk4::FileFilter::new();
-        filter.set_name(Some("Pictures"));
+        filter.set_name(Some(if videos { "Pictures and videos" } else { "Pictures" }));
         filter.add_mime_type("image/*");
+        if videos {
+            for kind in ["video/mp4", "video/webm", "video/x-matroska", "video/quicktime"] {
+                filter.add_mime_type(kind);
+            }
+        }
         let filters = gtk4::gio::ListStore::new::<gtk4::FileFilter>();
         filters.append(&filter);
         let dialog = gtk4::FileDialog::builder().title("Choose a picture").filters(&filters).build();

@@ -319,7 +319,7 @@ fn personalization() -> Vec<Section> {
             "Background",
             "",
             vec![
-                row("Picture", "", Kind::Picture { uri: false }, toml("appearance", "wallpaper", "")),
+                row("Picture or video", "", Kind::Picture { uri: false }, toml("appearance", "wallpaper", "")),
                 choice(
                     "Fit",
                     "",
@@ -335,6 +335,9 @@ fn personalization() -> Vec<Section> {
                     later("appearance", "slideshow_every", 1800i64),
                 ),
                 switch("Pictures in no order", "", later("appearance", "slideshow_shuffle", false)),
+                switch("Video rests under a window", "While it is maximised or full screen", later("appearance", "video_pause_covered", true)),
+                switch("Video rests on battery", "", later("appearance", "video_pause_on_battery", true)),
+                choice("Video frames a second", "At most. Fewer is lighter", &[("15", 15i64), ("24", 24), ("30", 30), ("60", 60)], later("appearance", "video_fps", 30i64)),
             ],
         ),
         section(

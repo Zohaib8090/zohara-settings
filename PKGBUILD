@@ -10,8 +10,10 @@
 # CI: the workflow runs `makepkg --nocheck` and uploads the .pkg.tar.zst.
 
 pkgname=zohara-settings
-pkgver=0.1.0
-pkgrel=1
+# Version: pkgver is the Zohara release in VERSION; pkgrel is the date and time of the build (UTC), so it shows as
+# 1.2.0-202701010600. Change VERSION only after that release has gone to stable.
+pkgver=${_PKGVER:-$(cat "$startdir/VERSION")}
+pkgrel=${_PKGREL:-1}
 pkgdesc="Zohara OS system settings application (GTK4 + libadwaita)"
 arch=('x86_64')
 url="https://github.com/Zohaib8090/zohara-settings"
@@ -71,17 +73,6 @@ conflicts=('zohara-settings-git')
 backup=('etc/pam.d/kde')
 source=()
 sha256sums=()
-
-pkgver() {
-  # The workflow may override pkgver before calling makepkg by writing
-  # _PKGVER into the environment. Use that if present, otherwise read from
-  # Cargo.toml.
-  if [ -n "${_PKGVER:-}" ]; then
-    echo "$_PKGVER"
-  else
-    grep '^version' "$startdir/Cargo.toml" | head -1 | cut -d'"' -f2
-  fi
-}
 
 build() {
   # Build happens in the workflow before makepkg is invoked; this stub is

@@ -97,17 +97,8 @@ jobs:
       - name: Compute version
         id: version
         run: |
-          # Read version from Cargo.toml. The PKGBUILD will use this.
-          BASE=$(grep '^version' Cargo.toml | head -1 | cut -d'"' -f2)
-          if [ -z "$BASE" ]; then
-            echo "::error::Could not read version from Cargo.toml"
-            exit 1
-          fi
-          # Cargo version + build time: always newer than the last build, so
-          # pacman on installed systems sees it as an update.
-          VER="$BASE.$(date -u +%Y%m%d%H%M)"
-          echo "version=$VER" >> "$GITHUB_OUTPUT"
-          echo "::notice::Building zohara-settings $VER"
+          echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+          echo "release=$(date -u +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
 
       - name: Run makepkg
         run: |
@@ -123,14 +114,14 @@ jobs:
           # so the symlink we need is
           #   /__w/zohara-settings/zohara-settings/target -> /home/builder/target
           #
-          # The PKGBUILD's pkgver() reads from the env var _PKGVER
-          # (falling back to Cargo.toml) so the same string is used
+          # The PKGBUILD reads _PKGVER and _PKGREL from the environment
+          # (falling back to VERSION) so the same strings are used
           # for both the file name and the package's internal version.
           chown -R builder:builder .
           rm -rf target
           ln -s /home/builder/target target
           chown -h builder:builder target
-          sudo -u builder env _PKGVER="${{ steps.version.outputs.version }}" \
+          sudo -u builder env _PKGVER="${{ steps.version.outputs.version }}" _PKGREL="${{ steps.version.outputs.release }}" \
             makepkg --nocheck --skippgpcheck --nodeps
           ls -lh *.pkg.tar.zst
           PKG_FILE=$(ls *.pkg.tar.zst | head -1)
@@ -148,7 +139,7 @@ jobs:
         if: steps.channel.outputs.channel == 'stable' && vars.ISO_REBUILD_ON_PUSH == 'true'
         env:
           GH_TOKEN: ${{ secrets.PACKAGES_DISPATCH_TOKEN }}
-          VER: ${{ steps.version.outputs.version }}
+          VER: ${{ steps.version.outputs.version }}-${{ steps.version.outputs.release }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "::notice::PACKAGES_DISPATCH_TOKEN not set; skipping ISO rebuild dispatch."

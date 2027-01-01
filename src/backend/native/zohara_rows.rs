@@ -337,7 +337,8 @@ fn personalization() -> Vec<Section> {
                 switch("Pictures in no order", "", later("appearance", "slideshow_shuffle", false)),
                 switch("Video rests under a window", "While it is maximised or full screen", later("appearance", "video_pause_covered", true)),
                 switch("Video rests on battery", "", later("appearance", "video_pause_on_battery", true)),
-                choice("Video frames a second", "At most. Fewer is lighter", &[("15", 15i64), ("24", 24), ("30", 30), ("60", 60)], later("appearance", "video_fps", 30i64)),
+                choice("Video frames a second", "At most. Fewer is lighter", &[("15", 15i64), ("24", 24), ("30", 30), ("60", 60)], later("appearance", "video_fps", 60i64)),
+                slider("Speed of the video", "1 is its own speed", (0.25, 2.0, 0.25), ("Slow", "Fast"), later("appearance", "video_speed", 1.0)),
             ],
         ),
         section(

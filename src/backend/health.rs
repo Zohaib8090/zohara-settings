@@ -283,7 +283,7 @@ pub fn report(issues: &[Issue]) -> String {
     let mut s = format!(
         "Zohara OS problem report\nCreated: {}\nSettings: {}\n{}\n\n",
         super::diag::timestamp(),
-        env!("CARGO_PKG_VERSION"),
+        crate::backend::diag::VERSION,
         super::diag::system_summary()
     );
     if issues.is_empty() {

@@ -212,7 +212,7 @@ fn report_group(page: &gtk4::Box, last: std::rc::Rc<std::cell::RefCell<Vec<Issue
         gh.connect_activated(move |_| {
             let issues = last.borrow();
             let title = issues.first().map(|i| i.title.clone()).unwrap_or_else(|| "Problem report".into());
-            let mut body = format!("**What happened?**\n\n\n**System**\n```\n{}\nSettings {}\n```\n\n**Problems found by Troubleshoot**\n", diag::system_summary(), env!("CARGO_PKG_VERSION"));
+            let mut body = format!("**What happened?**\n\n\n**System**\n```\n{}\nSettings {}\n```\n\n**Problems found by Troubleshoot**\n", diag::system_summary(), crate::backend::diag::VERSION);
             for i in issues.iter().take(10) {
                 body.push_str(&format!("- [{:?}] {}\n", i.severity, i.title));
             }

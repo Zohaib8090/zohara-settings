@@ -70,11 +70,17 @@ jobs:
       - name: Test the daily computer count
         run: sh tests/active-count-test.sh
 
+      - name: Compute version
+        id: version
+        run: |
+          echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+          echo "release=$(date -u +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
+
       - name: Check Code
         run: sudo -u builder env CARGO_TARGET_DIR=/home/builder/target cargo check --release
 
       - name: Build Release Binary
-        run: sudo -u builder env CARGO_TARGET_DIR=/home/builder/target cargo build --release
+        run: sudo -u builder env CARGO_TARGET_DIR=/home/builder/target ZOHARA_VERSION="${{ steps.version.outputs.version }}-${{ steps.version.outputs.release }}" cargo build --release
 
       - name: Determine channel
         id: channel
@@ -93,12 +99,6 @@ jobs:
           fi
           echo "channel=$CH" >> "$GITHUB_OUTPUT"
           echo "::notice::Publishing to channel: $CH"
-
-      - name: Compute version
-        id: version
-        run: |
-          echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
-          echo "release=$(date -u +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
 
       - name: Run makepkg
         run: |

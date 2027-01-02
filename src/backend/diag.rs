@@ -7,6 +7,12 @@
 //!   crashes/settings-*.txt  one report per crash, with a backtrace
 //!   crashed                 marker so the next launch can offer the report
 
+/// The package's version (`1.2.0-<build time>`), set by the package build; Cargo's own number in a build made by hand.
+pub const VERSION: &str = match option_env!("ZOHARA_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
@@ -101,7 +107,7 @@ pub fn init() {
     if log::set_logger(logger).is_ok() {
         log::set_max_level(log::LevelFilter::Debug);
     }
-    log::info!("Zohara Settings {} starting", env!("CARGO_PKG_VERSION"));
+    log::info!("Zohara Settings {} starting", VERSION);
 
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -117,7 +123,7 @@ pub fn init() {
         let report = format!(
             "Zohara Settings crash report\n\
              Version: {}\nTime: {}\nPage: {}\nError: {msg}\nAt: {loc}\nThread: {}\n\n{}\n\nBacktrace:\n{bt}\n",
-            env!("CARGO_PKG_VERSION"),
+            VERSION,
             timestamp(),
             if page.is_empty() { "(none)" } else { &page },
             std::thread::current().name().unwrap_or("unnamed"),

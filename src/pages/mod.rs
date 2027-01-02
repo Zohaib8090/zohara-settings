@@ -1,4 +1,5 @@
 pub mod live;
+pub mod wallpaper_gallery;
 pub mod home;
 pub mod system;
 pub mod bluetooth;

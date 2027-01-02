@@ -27,6 +27,7 @@ depends=(
   'glib2'
   'dbus'
   'zohara-keyring' # Zohara's package-signing key; a new package only reaches existing machines if an installed one needs it
+  'zohara-wallpapers' # the pictures in Personalization > Background
   'polkit'         # the administrator prompt for system updates
   'qt6-quick3d'    # the 3D scene of the desktop cube
   'qt6-multimedia'         # the video player of the live wallpaper

@@ -646,6 +646,15 @@ fn areas(desktop: Desktop, scroll: gtk4::ScrolledWindow, top: &gtk4::Box) -> gtk
                 None => column.append(&sizes_group()),
             }
         }
+        if title == "Background" && desktop == Desktop::Zohara {
+            if let Some(pictures) = super::wallpaper_gallery::gallery(|folder| {
+                let place = Place::Toml { table: "appearance", key: "wallpaper", default: "".into(), new: false };
+                let value = Value::Text(folder.to_string_lossy().to_string());
+                in_background(move || native::save(&place, &value), |_| {});
+            }) {
+                column.append(&pictures);
+            }
+        }
         stack.add_named(&page, Some(title));
 
         let row = adw::ActionRow::new();

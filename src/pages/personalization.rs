@@ -160,6 +160,23 @@ pub fn build() -> gtk4::Widget {
     });
     choose_file_row.add_suffix(&browse_btn);
     bg_exp.add_row(&choose_file_row);
+    let applied = choose_file_row.clone();
+    if let Some(pictures) = super::wallpaper_gallery::gallery(move |folder| {
+        let applied = applied.clone();
+        crate::backend::worker::in_background(
+            move || Command::new("plasma-apply-wallpaperimage").arg(&folder).status().is_ok_and(|s| s.success()),
+            move |ok| applied.set_subtitle(if ok { "Wallpaper changed" } else { "Plasma didn't accept the picture" }),
+        );
+    }) {
+        pictures.set_margin_start(12);
+        pictures.set_margin_end(12);
+        pictures.set_margin_top(12);
+        pictures.set_margin_bottom(12);
+        let row = gtk4::ListBoxRow::new();
+        row.set_activatable(false);
+        row.set_child(Some(&pictures));
+        bg_exp.add_row(&row);
+    }
     for r in live_wallpaper_rows() {
         bg_exp.add_row(&r);
     }
